@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { manualClock } from "./clock";
 import type { Command, Envelope } from "./commands";
 import type { Event } from "./events";
-import { createInstrument, HEAP_READ_INTERVAL_MS } from "./facade";
+import { createInstrument } from "./facade";
+import { HEAP_READ_INTERVAL_MS } from "./stats";
 
 const rename = (name: string): Command => ({ t: "source.rename", source: "a", name });
 

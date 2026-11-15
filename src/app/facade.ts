@@ -44,8 +44,6 @@ import type { Runtime } from "./runtime";
 import { BYTES_PER_MB, HEAP_READ_INTERVAL_MS, heapMb, type Stats } from "./stats";
 import { assertGroupedEdits, expandsIntoGroup, isDurableEdit } from "./wire";
 
-export { HEAP_READ_INTERVAL_MS };
-
 /**
  * The whole session as JSON, with `at`: how long this performance has been running, which
  * `session.rewind` returns to nought. Not the audio clock: that is `stats().at`, which an

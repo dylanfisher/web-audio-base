@@ -58,7 +58,6 @@ export type EffectRack = {
     origin: number,
     now: number,
   ): void;
-  reconnect(): void;
   dispose(): void;
 };
 
@@ -248,7 +247,6 @@ export function createEffectRack(ctx: BaseAudioContext, destination: AudioNode):
     setAutomation: (id, param, lane, base, origin, now) => {
       scheduleAutomation(automationTarget(id, param), lane, base, origin, now);
     },
-    reconnect,
     dispose: () => {
       input.disconnect();
       for (const instance of instances.values()) instance.dispose();

@@ -285,9 +285,6 @@ export function createPersistence(host: PersistenceHost) {
       staged.set(archiveId, { session, blobs: parsed.blobs });
       return { archiveId };
     },
-    waitForLoads,
-    cancelAutosave,
-    scheduleAutosave,
     /** Hold the autosave while a group runs; letting go asks for the one save it owes. */
     holdAutosave: (holding: boolean): void => {
       held = holding;
