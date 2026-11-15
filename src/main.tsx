@@ -6,6 +6,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { bootInstrument } from "@/app/boot";
+import {
+  defaultExportName,
+  exportAudio,
+  type AudioExport,
+  type ExportSpec,
+} from "@/app/exportAudio";
 import type { Instrument } from "@/app/facade";
 import { renderOffline, type DrivenResult, type RenderSpec } from "@/app/render";
 import { createLiveContext } from "@/audio/context";
@@ -14,11 +20,14 @@ import "./index.css";
 
 /**
  * What `window.base` is: the live instrument, plus what it cannot do on its own. A render is a
- * second session on its own context and belongs to no instrument (src/app/render.ts), so it is
- * attached here rather than on the facade.
+ * second session on its own context and belongs to no instrument (src/app/render.ts), and an
+ * export takes the live one as an argument, so both are attached here rather than on the facade.
  */
 type Driven = Instrument & {
   render(spec: RenderSpec): Promise<DrivenResult>;
+  exportAudio(spec: ExportSpec): Promise<AudioExport>;
+  /** The name an export of the session as it stands is offered, against this minute's clock. */
+  exportName(): string;
 };
 
 declare global {
@@ -56,6 +65,8 @@ async function boot(mount: HTMLElement): Promise<void> {
         const { wav, ...rest } = await renderOffline(spec);
         return wav === undefined ? rest : { ...rest, wav: wav.toBase64() };
       },
+      exportAudio: (spec) => exportAudio(instrument, spec),
+      exportName: () => defaultExportName(instrument.state.getState(), new Date()),
     };
   }
   // Said on the page whether or not the hook attached, so ./scripts/drive can tell a page that

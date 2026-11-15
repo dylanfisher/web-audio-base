@@ -48,7 +48,7 @@ export type Fingerprint = {
 };
 
 /** Magnitude as dBFS, floored and rounded: the one conversion every dB field goes through. */
-function toDb(magnitude: number): number {
+export function toDb(magnitude: number): number {
   // A NaN sample passes every comparison-based measurement (peak, clicks, silence all compare
   // false), so a broken render would fingerprint as digital silence, and an Infinity would put a
   // value in the JSON that JSON cannot carry. Every field runs through here, so this is where a
