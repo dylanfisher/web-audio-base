@@ -1,14 +1,15 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  // The smoke's browser half is loaded by scripts/smoke, which has no extension, so knip cannot
+  // read it. Its root module stands in for it, and every scenario is reached from there.
+  "entry": ["scripts/smoke.d/browser.js"],
   // Installed ahead of their first import so a clone starts with the stack decided. Delete a
   // name from this list the day something in src/ imports it.
   "ignoreDependencies": [
     "@base-ui/react",
     "@phosphor-icons/react",
     "class-variance-authority",
-    // Run from scripts/, which knip does not read: jscpd by scripts/check, playwright by
-    // scripts/setup to install Chromium.
+    // Run from scripts/check, which knip does not read.
     "jscpd",
-    "playwright",
   ],
 }
