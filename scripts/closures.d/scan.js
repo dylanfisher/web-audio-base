@@ -5,7 +5,10 @@
 // Over the soft cap: one scanner, a masker and a scope walk over the same masked text, and split
 // they would hand that text and its offsets between files with one caller each.
 // oxlint-disable max-lines
-/** Methods whose argument runs in the page, with the position of that argument. */
+/**
+ * Methods whose argument runs in the page, with the position of that argument.
+ * @type {Record<string, number>}
+ */
 const ENTRY_POINTS = {
   evaluate: 0,
   evaluateHandle: 0,
@@ -16,7 +19,7 @@ const ENTRY_POINTS = {
   $$eval: 1,
 };
 const ENTRY_NAMES = Object.keys(ENTRY_POINTS)
-  .map((name) => name.replace(/\$/gu, "\\$"))
+  .map((name) => name.replaceAll("$", "\\$"))
   .join("|");
 const entryCall = () => new RegExp(`\\.(${ENTRY_NAMES})\\s*\\(`, "gu");
 
@@ -26,6 +29,7 @@ const entryCall = () => new RegExp(`\\.(${ENTRY_NAMES})\\s*\\(`, "gu");
  */
 /** @type {(text: string) => Set<string>} */
 const importedNames = (text) => {
+  /** @type {Set<string>} */
   const names = new Set();
   for (const match of text.matchAll(/^import\s+([^;]+?)\s+from\s+["'][^"']+["']/gmu)) {
     const clause = match[1];
@@ -37,12 +41,12 @@ const importedNames = (text) => {
           .split(/\s+as\s+/u)
           .pop()
           ?.trim();
-        if (name) names.add(name);
+        if (name !== undefined && name !== "") names.add(name);
       }
     }
     const bare = clause
       .replace(/\{[^}]*\}/u, "")
-      .replace(/^\s*,|,\s*$/gu, "")
+      .replaceAll(/^\s*,|,\s*$/gu, "")
       .trim();
     for (const part of bare.split(",")) {
       const name = part.trim().replace(/^\*\s+as\s+/u, "");
@@ -63,12 +67,17 @@ const KEYWORD_AFTER = /\b(?:return|typeof|case|in|of|void|delete|throw|yield|awa
  * by what precedes the slash; one that never closes on its line is taken as a division.
  */
 /** @type {(text: string) => string} */
+// One masker: its scanners write into one output buffer and call each other at shared positions,
+// and split they would take both as arguments from their one caller.
+// oxlint-disable-next-line max-lines-per-function
 const mask = (text) => {
   const out = text.split("");
   const len = text.length;
+  /** @type {(from: number, to: number) => void} */
   const blank = (from, to) => {
     for (let k = from; k < Math.min(to, len); k++) if (out[k] !== "\n") out[k] = " ";
   };
+  /** @type {(i: number) => boolean} */
   const regexMayStart = (i) => {
     const before = out
       .slice(Math.max(0, i - 12), i)
@@ -77,6 +86,9 @@ const mask = (text) => {
     return before === "" || REGEX_AFTER.test(before) || KEYWORD_AFTER.test(before);
   };
   // Code from `start` to the end, or, nested in a template, to the `}` closing its interpolation.
+  /** @type {(start: number, nested: boolean) => number} */
+  // One loop over one index: each branch is one kind of token, and each advances the same `i`.
+  // oxlint-disable-next-line max-lines-per-function
   const code = (start, nested) => {
     let depth = 0;
     let i = start;
@@ -132,6 +144,7 @@ const mask = (text) => {
     }
     return i;
   };
+  /** @type {(open: number) => number} */
   const template = (open) => {
     let i = open + 1;
     while (i < len && text[i] !== "`") {
@@ -197,6 +210,20 @@ const closing = (s, open) => {
   return -1;
 };
 
+/** The index of the `(` that the `)` at `close` closes, scanning back, or -1 when none does. */
+/** @type {(s: string, close: number) => number} */
+const openingParen = (s, close) => {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    if (s[i] === ")") depth++;
+    else if (s[i] === "(") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+};
+
 /** Where an expression starting at `from` ends: at the comma, semicolon or closer of its depth. */
 /** @type {(s: string, from: number) => number} */
 const expressionEnd = (s, from) => {
@@ -246,6 +273,7 @@ const blockAround = (s, at) => {
  */
 /** @type {(span: string) => { name: string, at: number }[]} */
 const occurrences = (span) => {
+  /** @type {{ name: string, at: number }[]} */
   const found = [];
   for (const match of span.matchAll(/(\.\s*)?\b([A-Za-z_$][\w$]*)\b/gu)) {
     if (match[1] && span[match.index - 1] !== ".") continue;
@@ -279,6 +307,7 @@ const patternNames = (pattern) => {
 /** Each declarator a `const`, `let` or `var` starting at `from` binds, initializers skipped. */
 /** @type {(s: string, from: number) => string[]} */
 const declared = (s, from) => {
+  /** @type {string[]} */
   const names = [];
   let i = from;
   for (;;) {
@@ -310,7 +339,9 @@ const declared = (s, from) => {
  */
 /** @type {(bare: string) => { name: string, from: number, to: number }[]} */
 const bindingsIn = (bare) => {
+  /** @type {{ name: string, from: number, to: number }[]} */
   const bound = [];
+  /** @type {(names: string[], from: number, to: number) => void} */
   const bind = (names, from, to) => {
     for (const name of names) bound.push({ name, from, to });
   };
@@ -320,16 +351,9 @@ const bindingsIn = (bare) => {
     while (i >= 0 && /\s/u.test(bare[i])) i--;
     const to = bodyEnd(bare, arrow + 2);
     if (bare[i] === ")") {
-      let depth = 0;
-      for (; i >= 0; i--) {
-        if (bare[i] === ")") depth++;
-        else if (bare[i] === "(") {
-          depth--;
-          if (depth === 0) break;
-        }
-      }
-      if (i < 0) continue;
-      bind(patternNames(bare.slice(i, arrow)), i, to);
+      const open = openingParen(bare, i);
+      if (open < 0) continue;
+      bind(patternNames(bare.slice(open, arrow)), open, to);
     } else {
       const single = bare.slice(0, i + 1).match(/([A-Za-z_$][\w$]*)\s*$/u);
       if (single) bind([single[1]], single.index, to);
@@ -365,6 +389,7 @@ const bindingsIn = (bare) => {
 /** @type {(bare: string, imported: Set<string>) => Set<string>} */
 const unboundReads = (bare, imported) => {
   const bound = bindingsIn(bare);
+  /** @type {Set<string>} */
   const reached = new Set();
   for (const { name, at } of occurrences(bare)) {
     if (!imported.has(name) || reached.has(name)) continue;
@@ -385,7 +410,9 @@ const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 export const scanSource = (text) => {
   const imported = importedNames(text);
   const masked = mask(text);
+  /** @type {{ line: number, name: string }[]} */
   const bad = [];
+  /** @type {{ line: number, method: string }[]} */
   const broken = [];
   let closures = 0;
   for (const match of masked.matchAll(entryCall())) {

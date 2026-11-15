@@ -19,6 +19,7 @@ import { sessionSnapshot, type Session, type SessionSnapshot } from "@/state/ses
 import {
   createSessionStore,
   replaceSession,
+  holdsSource,
   sourceIdsOf,
   type RackId,
   type SessionReader,
@@ -42,8 +43,6 @@ import { playingPositions } from "./restorePositions";
 import type { Runtime } from "./runtime";
 import { BYTES_PER_MB, HEAP_READ_INTERVAL_MS, heapMb, type Stats } from "./stats";
 import { assertGroupedEdits, expandsIntoGroup, isDurableEdit } from "./wire";
-
-export { HEAP_READ_INTERVAL_MS };
 
 /**
  * The whole session as JSON, with `at`: how long this performance has been running, which
@@ -482,7 +481,7 @@ export function createInstrument(
     },
     peek: (source) => {
       // A removed source's scratch would otherwise go on answering zeros for something gone.
-      if (source !== null && !sourceIdsOf(store.getState().sourceList).includes(source)) {
+      if (source !== null && !holdsSource(store.getState().sourceList, source)) {
         throw new Error(`no source ${source}`);
       }
       let out = scratch.get(source);

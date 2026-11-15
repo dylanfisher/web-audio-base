@@ -97,7 +97,8 @@ export const exportParity = async ({ page }) => {
           const delta = Math.abs(rendered - written);
           if (delta > maxDelta) maxDelta = delta;
           if (Math.abs(rendered) > 0.01) audible = true;
-          if (delta > epsilon) {
+          // Written so a NaN, which compares false to everything, fails rather than passes.
+          if (!(delta <= epsilon)) {
             throw new Error(`sample ${channel}:${frame} differs by ${delta}, above ${epsilon}`);
           }
         }

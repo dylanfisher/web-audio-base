@@ -3,7 +3,7 @@
  *   normalization against a parameter's range, and the edits a lane takes after it is recorded.
  */
 import { exactKeys, finite, objectAt } from "./guards";
-import { clamp, denormalize, normalize, snapToStep } from "./range";
+import { clamp, denormalize, fitToRange, normalize } from "./range";
 
 /**
  * One point of a lane. `at` is seconds from the start of the gesture that recorded it, never a
@@ -98,10 +98,7 @@ export function playedLane(
 }
 
 const normalizeValue = (value: number, range: AutomationRange): number => {
-  const normalized =
-    range.step === undefined
-      ? clamp(value, range.min, range.max)
-      : snapToStep(value, range.min, range.max, range.step);
+  const normalized = fitToRange(value, range);
   // JSON has only one zero. Canonicalizing here keeps every serialized copy of a lane
   // byte-identical even when untyped JavaScript supplies -0.
   return normalized === 0 ? 0 : normalized;

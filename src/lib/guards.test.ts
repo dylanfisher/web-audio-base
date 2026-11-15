@@ -8,7 +8,6 @@ import {
   flag,
   isRecord,
   objectAt,
-  oneOf,
   positive,
   whole,
   within,
@@ -100,17 +99,6 @@ describe("flag", () => {
     for (const value of [0, 1, "true", null, undefined]) {
       expect(() => flag(value, "bypassed")).toThrow(/bypassed is not a boolean/u);
     }
-  });
-});
-
-describe("oneOf", () => {
-  it("answers the word it was handed and refuses a stranger, naming where", () => {
-    const words = ["linear", "log"] as const;
-    expect(oneOf("log", words, "curve")).toBe("log");
-    expect(() => oneOf("cubic", words, "curve")).toThrow(
-      /curve is cubic, expected one of linear, log/u,
-    );
-    expect(() => oneOf(1, words, "curve")).toThrow(/curve is 1/u);
   });
 });
 

@@ -171,7 +171,7 @@ describe("seeking, loading and letting go", () => {
     expect(stops).toEqual([{ reason: "command", held: null }]);
     voice.play();
     start();
-    voice.dispose();
+    voice.dispose(false);
     expect(stops).toHaveLength(2);
   });
 });

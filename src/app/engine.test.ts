@@ -115,10 +115,12 @@ describe("playing is the graph's report, and nothing else", () => {
     const { instrument, reporter, plan, confirmStart, stops } = fixture();
     instrument.send({ t: "source.play", source: "a" });
     confirmStart();
-    reporter().report({ t: "ended", id: plan().id, at: plan().endsAt });
+    const { id, endsAt } = plan();
+    reporter().report({ t: "ended", id, at: endsAt });
 
     expect(instrument.probe().sources.a?.playing).toBe(false);
-    expect(stops()).toMatchObject([{ source: "a", reason: "ended" }]);
+    // Stamped, like the start, with the time the audio thread reported, not when it arrived.
+    expect(stops()).toMatchObject([{ source: "a", reason: "ended", at: endsAt }]);
   });
 
   it("holds the playhead at a pause, and the next play carries on from it", () => {

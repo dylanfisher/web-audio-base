@@ -6,7 +6,7 @@
  */
 import { PARAMS } from "@/audio/params";
 import { finite } from "@/lib/guards";
-import { clamp, snapToStep } from "@/lib/range";
+import { clamp, fitToRange } from "@/lib/range";
 import { isBlobSource } from "@/lib/source";
 import { sessionSnapshot } from "@/state/session";
 import {
@@ -17,7 +17,7 @@ import {
   removeSource,
   renameSource,
   reorderSource,
-  sourceIdsOf,
+  holdsSource,
   type RackId,
   type SourceId,
 } from "@/state/store";
@@ -53,7 +53,7 @@ import {
  * throws (0008).
  */
 function assertHeld(rt: Runtime, source: SourceId): void {
-  if (!sourceIdsOf(rt.store.getState().sourceList).includes(source)) {
+  if (!holdsSource(rt.store.getState().sourceList, source)) {
     throw new TypeError(`unknown source: ${source}`);
   }
 }
@@ -63,7 +63,7 @@ function assertHeld(rt: Runtime, source: SourceId): void {
  * on the log rather than merged. The first source of an empty session becomes the active one.
  */
 function createSource(cmd: Extract<Command, { t: "source.add" }>, rt: Runtime): void {
-  if (sourceIdsOf(rt.store.getState().sourceList).includes(cmd.source)) {
+  if (holdsSource(rt.store.getState().sourceList, cmd.source)) {
     rt.bus.emit({ t: "error", detail: `source.add: source already exists: ${cmd.source}` });
     return;
   }
@@ -146,7 +146,7 @@ function duplicateSource(
   const state = rt.store.getState();
   // Refused here rather than by the `source.add` inside the group, which would report the clash
   // while the stages behind it rewrote the source already under that id.
-  if (sourceIdsOf(state.sourceList).includes(cmd.to)) {
+  if (holdsSource(state.sourceList, cmd.to)) {
     rt.bus.emit({ t: "error", detail: `source.duplicate: source already exists: ${cmd.to}` });
     return undefined;
   }
@@ -203,10 +203,7 @@ function setParam(cmd: Extract<Command, { t: "param.set" }>, rt: Runtime): void 
   const target = targetOf(cmd, rt);
   if (target === null) return;
   const spec = PARAMS[target.param];
-  const value =
-    spec.step === undefined
-      ? clamp(cmd.value, spec.min, spec.max)
-      : snapToStep(cmd.value, spec.min, spec.max, spec.step);
+  const value = fitToRange(cmd.value, spec);
   if (target.instance === null) {
     const { source, owner, param } = target;
     patchSource(rt.store, source, { params: { ...owner.params, [param]: value } });

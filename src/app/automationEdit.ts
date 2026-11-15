@@ -13,7 +13,7 @@ import {
   type AutomationLane,
   type LaneBounds,
 } from "@/lib/automation";
-import { clamp, snapToStep } from "@/lib/range";
+import { fitToRange } from "@/lib/range";
 import { laneIn, patchRack, patchSource, type RackId } from "@/state/store";
 
 import type { Command } from "./commands";
@@ -165,10 +165,7 @@ export function setLaneBounds(
   const lane = heldLane(rt, cmd.t, target);
   if (lane === undefined) return;
   const spec = PARAMS[target.param];
-  const end = (value: number): number =>
-    spec.step === undefined
-      ? clamp(value, spec.min, spec.max)
-      : snapToStep(value, spec.min, spec.max, spec.step);
+  const end = (value: number): number => fitToRange(value, spec);
   const window =
     cmd.bounds === null
       ? undefined

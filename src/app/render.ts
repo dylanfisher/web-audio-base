@@ -296,29 +296,6 @@ export async function renderOffline(spec: RenderSpec): Promise<RenderResult> {
     await engine.syncReports();
     await ctx.resume();
   };
-  // Order does not matter: each suspension is keyed by its own time on the timeline.
-  const pumps = stops.map((stop) => pumpAt(stop));
-
-  // Serial across a decode: a blob load finishes later, and every command after it names a source
-  // with nothing loaded yet, which a synchronous run would have refused.
-  for (const input of spec.envelopes) {
-    instrument.send(input);
-    // oxlint-disable-next-line no-await-in-loop
-    await decoded(instrument);
-  }
-  // What is due at zero ran before rendering; its plans are messages, so prove the reporter took
-  // them before the clock moves.
-  await engine.syncReports();
-
-  // Awaited beside the render: a suspend or resume that rejects is a render that never ran a
-  // command, and this file's whole job is to be deterministic.
-  beganMs = performance.now();
-  const [buffer] = await Promise.all([ctx.startRendering(), Promise.all(pumps)]);
-  say(end);
-  // The render resolves when its samples are done, not when the worklet's last reports arrive.
-  await engine.syncReports();
-  probes.push({ after: events.length, probe: instrument.probe() });
-  stopListening();
 
   /**
    * The host, released by hand through the disposal path the live app walks: this context outlives
@@ -330,6 +307,38 @@ export async function renderOffline(spec: RenderSpec): Promise<RenderResult> {
       instrument.send({ t: "source.remove", source: id });
     }
   };
+
+  let buffer: AudioBuffer;
+  try {
+    // Serial across a decode: a blob load finishes later, and every command after it names a
+    // source with nothing loaded yet, which a synchronous run would have refused.
+    for (const input of spec.envelopes) {
+      instrument.send(input);
+      // oxlint-disable-next-line no-await-in-loop
+      await decoded(instrument);
+    }
+    // What is due at zero ran before rendering; its plans are messages, so prove the reporter took
+    // them before the clock moves.
+    await engine.syncReports();
+
+    // Scheduled only now, once nothing before the render can throw: a suspension asked for
+    // earlier would wait on a render that never starts, with nobody awaiting it. Order does not
+    // matter: each is keyed by its own time on the timeline.
+    const pumps = stops.map((stop) => pumpAt(stop));
+    // Awaited beside the render: a suspend or resume that rejects is a render that never ran a
+    // command, and this file's whole job is to be deterministic.
+    beganMs = performance.now();
+    [buffer] = await Promise.all([ctx.startRendering(), Promise.all(pumps)]);
+    say(end);
+    // The render resolves when its samples are done, not when the worklet's last reports arrive.
+    await engine.syncReports();
+    probes.push({ after: events.length, probe: instrument.probe() });
+  } catch (error) {
+    releaseHost();
+    throw error;
+  } finally {
+    stopListening();
+  }
 
   // Views, not copies: the head is dropped by moving where every read starts.
   const channels = Array.from({ length: buffer.numberOfChannels }, (_, channel) => {

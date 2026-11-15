@@ -17,6 +17,12 @@ settled this in its records 0050 and 0051.
 continuous number (heap bytes, wall-clock milliseconds, frame times, load ratios) is printed by
 `./scripts/profile` and asserted nowhere.
 
+The one exception is a release bounded in bytes, where what a leak would keep is megabytes and
+the bound is a fraction of one, so the machine's load cannot reach it. `exportRelease` holds a
+20 s export's leftover array backing store under 0.25 MB; it measures 0.00 MB, and a render's
+samples or decodes kept alive would be megabytes. A byte bound with a smaller margin than that
+belongs in the profiler.
+
 - **What it measures.** In the real preview build, opened the way the smoke opens it
   (`scripts/smoke.d/page.js`), with a source loaded through the facade: a churn of sources, each
   with a trim of its own and played, and of a trim on a source that stays; the counters and live
@@ -55,3 +61,10 @@ continuous number (heap bytes, wall-clock milliseconds, frame times, load ratios
 A slow regression shows as a number against its own median, with the sha to bisect from. The
 first three runs on a machine compare nothing. A push costs a few seconds of profiling unless
 skipped.
+
+## Amendments
+
+- 2026-11-15: the release bound in bytes is written down as the one exception. `exportRelease`
+  had asserted it since 5d while this record said no byte count was asserted. Kept rather than
+  dropped, because it is the only check on a render's decodes outliving it, which no count of
+  nodes sees, and its margin is an order of magnitude either side.

@@ -56,7 +56,7 @@ const AUDIBLE_PEAK_DB = -40;
  * How far the export may sit from a render of the identical commands, as the level the two files
  * part by rather than a count of 16-bit steps: two renders of one spec sum floats in an order that
  * is the machine's, not this repo's. Both hold or the claim fails: the peak bounds any one sample,
- * and the RMS is what a render of a different graph parts by everywhere (mulch 0099).
+ * and the RMS is what a render of a different graph parts by everywhere (0014).
  */
 const MAX_PARITY_PEAK_DB = -48;
 const MAX_PARITY_RMS_DB = -80;

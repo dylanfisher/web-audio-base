@@ -1,12 +1,15 @@
 /**
- * What `renderOffline` refuses before it builds a context, where its pump stops the render, and
- * what it reports while it renders: the whole of the offline host that is reachable without a
- * browser. What a render sounds like is checked by ./scripts/smoke, against the real context.
+ * What `renderOffline` refuses before it builds a context, where its pump stops the render, what
+ * it reports while it renders, and what it lets go of when its input throws: the whole of the
+ * offline host that is reachable without a browser. What a render sounds like is checked by
+ * ./scripts/smoke, against the real context.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { hostContext } from "@/audio/sourceDouble";
 import { AUTOMATION_REARM_SECS, RENDER_QUANTUM } from "@/audio/transport";
 
+import type { Command } from "./commands";
 import { RENDER_SAMPLE_RATE, renderOffline, renderProgress, renderStops } from "./render";
 
 /** One quantum, in seconds: the finest a render can be stopped at. */
@@ -96,5 +99,65 @@ describe("what the pump reports while it renders", () => {
 
   it("never reports a wall clock that ran backwards", () => {
     expect(renderProgress(600, 12, 3500, 1000).wallSecs).toBe(0);
+  });
+});
+
+/**
+ * The fake host as the offline context a render constructs, counting the reporters told to stop
+ * (a removed source's) and the suspensions asked of it. Its render never starts: the cases here
+ * throw before it would.
+ */
+function offlineHost() {
+  const host = hostContext();
+  let disposed = 0;
+  class CountedReporter extends host.Reporter {
+    constructor() {
+      super();
+      const post = this.port.postMessage;
+      this.port.postMessage = (message) => {
+        if (message !== null && "t" in message && message.t === "dispose") disposed += 1;
+        post(message);
+      };
+    }
+  }
+  vi.stubGlobal("AudioWorkletNode", CountedReporter);
+  const suspend = vi.fn(() => new Promise<void>(() => {}));
+  Object.assign(host.context, {
+    audioWorklet: { addModule: () => Promise.resolve() },
+    suspend,
+    resume: () => Promise.resolve(),
+    startRendering: () => new Promise<AudioBuffer>(() => {}),
+  });
+  vi.stubGlobal(
+    "OfflineAudioContext",
+    // A constructor that answers the fake: `new` hands back the object a constructor returns.
+    function OfflineHost() {
+      return host.context;
+    },
+  );
+  return { suspend, disposed: () => disposed };
+}
+
+describe("a render whose input throws before it starts", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("releases every source it built, and leaves no stop waiting on a render that never runs", async () => {
+    const { suspend, disposed } = offlineHost();
+    await expect(
+      renderOffline({
+        secs: 1,
+        envelopes: [
+          { t: "source.add", source: "a", name: "A" },
+          { t: "source.load", source: "a", ref: { gen: "sine" } },
+          at(0.5),
+          // oxlint-disable-next-line no-unsafe-type-assertion -- the bad input is the case
+          { t: "no.such.command" } as unknown as Command,
+        ],
+      }),
+    ).rejects.toThrow(/unknown command: no.such.command/u);
+    expect(disposed()).toBe(1);
+    expect(suspend).not.toHaveBeenCalled();
   });
 });

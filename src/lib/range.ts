@@ -52,3 +52,16 @@ export function snapToStep(value: number, min: number, max: number, step: number
   const snapped = Math.round((value - min) / step) * step + min;
   return clamp(Number(snapped.toPrecision(12)), min, max);
 }
+
+/**
+ * A value fitted to a declared range: snapped to its step when the range has one, and clamped
+ * into it either way. What a parameter's value and every point of its lane are written as.
+ */
+export function fitToRange(
+  value: number,
+  range: { readonly min: number; readonly max: number; readonly step?: number },
+): number {
+  return range.step === undefined
+    ? clamp(value, range.min, range.max)
+    : snapToStep(value, range.min, range.max, range.step);
+}

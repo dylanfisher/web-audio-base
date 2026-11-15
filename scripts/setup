@@ -3,7 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-chmod +x scripts/* .githooks/*
+# Only what runs as a command, told by its shebang. A module beside them (scripts/resolveSrc.js)
+# is imported, not run, and a mode flipped on it would leave the tree dirty after setup.
+for f in scripts/* .githooks/*; do
+  if [ -f "$f" ] && [ "$(head -c 2 "$f")" = "#!" ]; then chmod +x "$f"; fi
+done
 
 # Hooks are committed rather than copied into .git/hooks, so a change to one arrives with a pull.
 # Skipped outside a work tree (a tarball, a container build).

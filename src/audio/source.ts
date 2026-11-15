@@ -57,7 +57,7 @@ export function createSourceVoice(
     // can be in flight; it is dropped rather than read against the plan that replaced it.
     if (plan === null || message.id !== plan.id) return;
     if (message.t === "ended") {
-      halt("ended");
+      halt("ended", false, message.at);
       return;
     }
     sounding = true;
@@ -84,9 +84,10 @@ export function createSourceVoice(
 
   /**
    * Tear the transport down. `restart` is a halt a start is about to replace: the source never
-   * goes quiet, so no stop is reported for it (0006).
+   * goes quiet, so no stop is reported for it (0006). `endedAt` is the reporter's own stamp, for
+   * an `ended`.
    */
-  function halt(reason: StopReason, restart = false): void {
+  function halt(reason: StopReason, restart = false, endedAt: number | null = null): void {
     // Only a pause leaves something held, and the caller put it there.
     if (reason !== "paused") pausedAt = null;
     const current = playing;
@@ -102,7 +103,7 @@ export function createSourceVoice(
     port.post(null);
     if (!restart && sounding) {
       sounding = false;
-      report.stopped(reason, pausedAt);
+      report.stopped(reason, pausedAt, endedAt);
     }
     retick();
   }
@@ -196,8 +197,8 @@ export function createSourceVoice(
       lanes.peek(out.automation);
     },
     syncReports: () => port.sync(),
-    dispose: () => {
-      halt("command");
+    dispose: (restarting) => {
+      halt("command", restarting);
       port.dispose();
       lanes.clear();
       retick();

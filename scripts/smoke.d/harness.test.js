@@ -39,6 +39,8 @@ describe("report", () => {
   });
 
   it("refuses a claim made outside every lane, which no summary would print", () => {
-    expect(() => report("nowhere")).toThrow(/outside a lane/u);
+    expect(() => {
+      report("nowhere");
+    }).toThrow(/outside a lane/u);
   });
 });

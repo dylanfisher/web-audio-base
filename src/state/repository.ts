@@ -3,7 +3,7 @@
  *   imported as, each in its own store, with the bytes nothing can reach collected on every save
  *   (0011).
  * @instead The shape a stored session must have to be read back → src/state/session.ts. When and
- *   why a save happens → src/app/facade.ts.
+ *   why a save happens → src/app/persistence.ts.
  */
 import { importedBlobId, type BlobId } from "@/lib/source";
 

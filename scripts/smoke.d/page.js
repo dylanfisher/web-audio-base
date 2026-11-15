@@ -9,6 +9,12 @@ import { watchAudioDevice } from "./audioDevice.js";
 import { WAIT_MS } from "./harness.js";
 
 /**
+ * The rate of the file every lane's opening ingests. Any rate a browser decodes would do: the
+ * instrument resamples a blob to its context, and nothing measures this file at its own rate.
+ */
+const OPENING_WAV_RATE = 48_000;
+
+/**
  * Opens the preview build (built already, by ./scripts/smoke) in a real headless Chromium and
  * waits for `window.base` to attach and hydrate. What the instrument holds is the caller's
  * business. A new browser is a new profile, so the page's IndexedDB starts empty and `ready`
@@ -39,10 +45,10 @@ export const openPage = async (root) => {
   });
   // A small generated mono WAV: real file bytes, with no fixture and no codec dependency.
   const samples = Float32Array.from(
-    { length: 4_800 },
-    (_, index) => Math.sin((index * Math.PI * 2 * 440) / 48_000) * 0.25,
+    { length: OPENING_WAV_RATE / 10 },
+    (_, index) => Math.sin((index * Math.PI * 2 * 440) / OPENING_WAV_RATE) * 0.25,
   );
-  const wav = [...encodeWav([samples], 48_000)];
+  const wav = [...encodeWav([samples], OPENING_WAV_RATE)];
 
   await page.goto(url, { waitUntil: "load" });
   await page.waitForFunction(() => "base" in window);

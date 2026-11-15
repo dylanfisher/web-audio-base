@@ -32,6 +32,10 @@ export const sourceIdsOf = (list: readonly SourceEntry[]): SourceId[] =>
 const sourceIndexOf = (list: readonly SourceEntry[], source: SourceId): number =>
   list.findIndex((entry) => entry.id === source);
 
+/** Whether the list holds this source. Allocates nothing, so a per-frame read may ask it. */
+export const holdsSource = (list: readonly SourceEntry[], source: SourceId): boolean =>
+  sourceIndexOf(list, source) !== -1;
+
 /** The one guard on a source id, shared by the commands and the stored-shape validator. */
 export function assertSourceId(value: unknown, at: string): asserts value is SourceId {
   assertDurableText(value, at);

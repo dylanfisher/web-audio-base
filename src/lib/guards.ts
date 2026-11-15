@@ -84,15 +84,6 @@ export function flag(value: unknown, at: string): boolean {
   return value;
 }
 
-/** The guard every durable field that is one of a fixed set of words goes through. */
-export function oneOf<T extends string>(value: unknown, words: readonly T[], at: string): T {
-  const found = words.find((word) => word === value);
-  if (found === undefined) {
-    throw new TypeError(`${at} is ${String(value)}, expected one of ${words.join(", ")}`);
-  }
-  return found;
-}
-
 /** The guard every durable id, label and name goes through, wherever it arrived from. */
 export function assertDurableText(value: unknown, at: string): asserts value is string {
   if (typeof value !== "string" || value.length === 0) {

@@ -62,6 +62,16 @@ function archiveIdOf(handle: unknown): string | null {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+/**
+ * The File a caller handed over, or a refusal that names what it was. The type stops nothing at
+ * runtime, and a console caller passing a path would otherwise fail inside whatever read it first.
+ */
+function assertFile(file: unknown, method: string): asserts file is File {
+  if (file instanceof File) return;
+  const kind = file === null ? "null" : typeof file;
+  throw new TypeError(`${method} takes a File, not ${/^[aeiou]/u.test(kind) ? "an" : "a"} ${kind}`);
+}
+
 // One closure over the state a save, an autosave and a load share: split, each helper would take
 // that state as arguments it has one caller for.
 // oxlint-disable-next-line max-lines-per-function
@@ -261,6 +271,7 @@ export function createPersistence(host: PersistenceHost) {
       return { session, blobs: await repository.blobs(sessionBlobIds(session)) };
     },
     ingestSession: async (file: File): Promise<SessionArchiveHandle> => {
+      assertFile(file, "ingestSession");
       const parsed = parseSessionArchive(new Uint8Array(await file.arrayBuffer()));
       const session = validateSession(parsed.manifest);
       const expected = sessionBlobIds(session);
@@ -274,9 +285,6 @@ export function createPersistence(host: PersistenceHost) {
       staged.set(archiveId, { session, blobs: parsed.blobs });
       return { archiveId };
     },
-    waitForLoads,
-    cancelAutosave,
-    scheduleAutosave,
     /** Hold the autosave while a group runs; letting go asks for the one save it owes. */
     holdAutosave: (holding: boolean): void => {
       held = holding;
@@ -300,6 +308,7 @@ export function createPersistence(host: PersistenceHost) {
       return blob === null ? null : blob.arrayBuffer();
     }) satisfies BlobReader,
     ingest: async (file: File): Promise<BlobId> => {
+      assertFile(file, "ingest");
       if (repository === null) throw new Error("no persistence: ingest is unavailable");
       // Refused by its name before storage is touched; one that is accepted and will not decode
       // is the load's error to report (0011).
