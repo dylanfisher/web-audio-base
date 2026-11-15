@@ -1,0 +1,532 @@
+#!/usr/bin/env node
+// The profiler: the continuous numbers ./scripts/check refuses to assert on, measured in the real
+// preview build and read against this machine's own recorded runs (0017).
+//
+//   ./scripts/profile                 churn, measure, compare, and record the run
+//   ./scripts/profile --cycles 40     how many churn cycles (default 20); history is per count
+//   ./scripts/profile --no-record     measure and compare, append nothing
+//   ./scripts/profile --accept WHY    record this run as a new baseline; earlier runs stop counting
+//   ./scripts/profile --no-compare    measure and record, print no comparison
+//   ./scripts/profile --json          the record alone on stdout, for piping; implies --no-compare
+//   ./scripts/profile --cpu           a CPU profile of the churn, hottest self time first
+//   ./scripts/profile --heap [FILE]   write a heap snapshot after the churn
+//   ./scripts/profile --fresh         rebuild dist/ first, whatever its age
+//   ./scripts/profile --deadline S    give up after S seconds (default 120, 0 for none)
+//
+// Never in the gate and never an assertion: every number here is wall time or bytes on whatever
+// else the machine is doing. It exits 0 whatever it finds; a crash or the deadline is the only
+// non-zero. --cpu and --heap cost time the code did not, so those runs are never recorded.
+// Run it with nothing else loading the machine.
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { paint, trendLines, verdictLine, wantsColour, WINDOW } from "./profile.d/trend.js";
+// src/ is loaded through the shared resolve hook, and the page is opened the way the smoke opens
+// it, which reads src/ too.
+import "./resolveSrc.js";
+
+const { GEN_SECS } = await import("../src/lib/waveform.ts");
+const { liveCount } = await import("./smoke.d/harness.js");
+const { openPage } = await import("./smoke.d/page.js");
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+const args = process.argv.slice(2);
+const die = (message) => {
+  console.error(`profile: ${message}`);
+  process.exit(1);
+};
+const flag = (name) => {
+  const index = args.indexOf(name);
+  if (index === -1) return false;
+  args.splice(index, 1);
+  return true;
+};
+const option = (name) => {
+  const index = args.indexOf(name);
+  if (index === -1) return undefined;
+  const [, value] = args.splice(index, 2);
+  if (value === undefined) die(`${name} needs a value`);
+  return value;
+};
+// --heap takes an optional path, so it is read before the flags that would mistake it for one.
+const heapAt = args.indexOf("--heap");
+let heapPath;
+const heap = heapAt !== -1;
+if (heap) {
+  const next = args[heapAt + 1];
+  heapPath = next !== undefined && !next.startsWith("-") ? next : undefined;
+  args.splice(heapAt, heapPath === undefined ? 1 : 2);
+}
+const cpu = flag("--cpu");
+const fresh = flag("--fresh");
+const json = flag("--json");
+const compare = !flag("--no-compare") && !json;
+const noRecord = flag("--no-record");
+const acceptWhy = option("--accept");
+const cyclesOption = option("--cycles");
+const deadlineOption = option("--deadline");
+const unknown = args.find((argument) => argument.startsWith("-"));
+if (unknown) die(`unknown flag: ${unknown}`);
+if (args.length > 0) die(`unexpected argument: ${args[0]}`);
+if (acceptWhy !== undefined && acceptWhy.trim() === "") die("--accept needs a reason");
+if (acceptWhy !== undefined && noRecord) die("--accept records; it cannot take --no-record");
+if (acceptWhy !== undefined && (cpu || heap)) die("--accept cannot take --cpu or --heap");
+
+const CYCLES = cyclesOption === undefined ? 20 : Number(cyclesOption);
+if (!(CYCLES > 0)) die(`--cycles needs a positive count: ${cyclesOption}`);
+const DEADLINE_SECS = deadlineOption === undefined ? 120 : Number(deadlineOption);
+if (!(DEADLINE_SECS >= 0)) die(`--deadline needs seconds: ${deadlineOption}`);
+
+// Nothing here may hang (0013): a run past its deadline dies naming the stage it was in.
+let stage = "starting up";
+const at = (next) => {
+  stage = next;
+};
+if (DEADLINE_SECS > 0) {
+  setTimeout(() => {
+    console.error(`profile: deadline of ${DEADLINE_SECS}s reached while ${stage}`);
+    process.exit(1);
+  }, DEADLINE_SECS * 1_000).unref();
+}
+
+/** Newest mtime under the paths that shape the build: the set ./scripts/drive watches. */
+const newestSource = () => {
+  const newest = (path) => {
+    const stat = statSync(path);
+    if (!stat.isDirectory()) return stat.mtimeMs;
+    return Math.max(stat.mtimeMs, ...readdirSync(path).map((entry) => newest(join(path, entry))));
+  };
+  return Math.max(
+    ...["src", "index.html", "vite.config.ts", "package.json", "pnpm-lock.yaml"]
+      .map((path) => join(ROOT, path))
+      .filter((path) => existsSync(path))
+      .map(newest),
+  );
+};
+
+// A number read off a stale build describes code that is not there (0017).
+const built = join(ROOT, "dist/index.html");
+if (fresh || !existsSync(built) || statSync(built).mtimeMs < newestSource()) {
+  at("building the app");
+  console.error("profile: building (src is newer than dist)…");
+  const { build } = await import("vite");
+  await build({ root: ROOT, logLevel: "warn" });
+} else {
+  console.error("profile: reusing the build in dist/ (src has not changed since it)");
+}
+
+const COLOUR = !json && wantsColour(process.env, process.stdout);
+const { ok, bad, dim, bold } = paint(COLOUR);
+// Under --json stdout is the record alone, so everything a person reads goes nowhere.
+const say = (line) => {
+  if (!json) console.log(line);
+};
+const section = (title) => say(`\n${bold(`▸ ${title}`)}`);
+const row = (label, value) => say(`  ${label.padEnd(26)} ${value}`);
+const marked = (icon, label, value) => say(`  ${icon} ${label.padEnd(24)} ${value}`);
+const note = (text) => say(`  ${dim(text)}`);
+const signed = (delta) => (delta > 0 ? `+${delta}` : String(delta));
+const mark = (clean) => (clean ? ok("✓") : bad("✗"));
+
+/** This machine's memory of its own runs. Gitignored: another machine's numbers measure machines. */
+const HISTORY = join(ROOT, ".profile-history.jsonl");
+
+/** Which commit made these numbers, dirty or not, so a flagged run can be bisected. */
+const revision = () => {
+  try {
+    const git = (...argv) => execFileSync("git", argv, { cwd: ROOT, encoding: "utf8" }).trim();
+    return `${git("rev-parse", "--short", "HEAD")}${git("status", "--porcelain") === "" ? "" : "-dirty"}`;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The past runs worth comparing against: the same cycle count, since the churn's wall clock scales
+ * with it, from the last accepted baseline on. A malformed line is skipped: the file is an append
+ * log on a developer's machine, and one truncated write must not cost the other runs.
+ */
+const readHistory = () => {
+  if (!existsSync(HISTORY)) return [];
+  const runs = [];
+  for (const line of readFileSync(HISTORY, "utf8").split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const run = JSON.parse(line);
+      if (run.cycles === CYCLES && typeof run.metrics === "object" && run.metrics !== null) {
+        runs.push(run);
+      }
+    } catch {
+      continue;
+    }
+  }
+  const rebased = runs.findLastIndex((run) => typeof run.accepted === "string");
+  return (rebased === -1 ? runs : runs.slice(rebased)).slice(-WINDOW);
+};
+
+/** What a source's voice and a trim put in the heap, and what a decode does, counted by prototype. */
+const PROTOTYPES = [
+  "GainNode.prototype",
+  "AudioWorkletNode.prototype",
+  "AudioBufferSourceNode.prototype",
+  "AnalyserNode.prototype",
+  "AudioBuffer.prototype",
+  "Float32Array.prototype",
+];
+const COUNTERS = ["JSEventListeners", "Documents", "JSHeapUsedSize"];
+/** Collect-and-count rounds a release gets before the settled column is read (0017). */
+const SETTLE_ROUNDS = 20;
+
+const metrics = async (cdp) => {
+  const { metrics: read } = await cdp.send("Performance.getMetrics");
+  return Object.fromEntries(read.map((entry) => [entry.name, entry.value]));
+};
+const liveObjects = async (cdp) => {
+  const counts = {};
+  for (const expression of PROTOTYPES) counts[expression] = await liveCount(cdp, expression);
+  return counts;
+};
+const sameCounts = (a, b) => PROTOTYPES.every((expression) => a[expression] === b[expression]);
+
+/** A render the page runs, timed off its own progress reports: the wall clock of the samples alone. */
+const timedRender = (page, spec) =>
+  page.evaluate(async (asked) => {
+    let last = null;
+    const began = Date.now();
+    await window.base.render({
+      ...asked,
+      onProgress: (progress) => {
+        last = progress;
+      },
+    });
+    return { totalMs: Date.now() - began, renderMs: last === null ? null : last.wallSecs * 1_000 };
+  }, spec);
+
+/** Generated sources played again every few seconds, so a render longer than one stays sounding. */
+const replayed = (sources, secs) =>
+  sources.flatMap((source) =>
+    Array.from({ length: Math.floor(secs / (GEN_SECS - 0.5)) }, (_, index) => ({
+      at: (index + 1) * (GEN_SECS - 0.5),
+      cmd: { t: "source.play", source },
+    })).filter((envelope) => envelope.at < secs),
+  );
+
+const main = async () => {
+  at("opening the preview build");
+  const session = await openPage(ROOT);
+  const { page } = session;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    at("loading a source");
+    // Through the facade, as the smoke's lanes open: real file bytes, ingested and loaded.
+    await page.evaluate(async (bytes) => {
+      const file = new File([new Uint8Array(bytes)], "profile.wav", { type: "audio/wav" });
+      const id = await window.base.ingest(file);
+      window.base.send({ t: "source.add", source: "a", name: "A" });
+      window.base.send({ t: "source.load", source: "a", ref: { blobId: id } });
+    }, session.wav);
+    await page.waitForFunction(() => window.base.probe().sources.a?.duration > 0);
+
+    await cdp.send("Performance.enable");
+    await cdp.send("HeapProfiler.enable");
+    await cdp.send("HeapProfiler.collectGarbage");
+    const before = { counters: await metrics(cdp), objects: await liveObjects(cdp) };
+
+    at("watching for long tasks");
+    await page.evaluate(() => {
+      window.profileLongTasks = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) window.profileLongTasks.push(entry.duration);
+      }).observe({ type: "longtask" });
+    });
+
+    if (cpu) await cdp.send("Profiler.enable");
+    if (cpu) await cdp.send("Profiler.start");
+
+    at(`churning ${CYCLES} cycles`);
+    const churnStarted = Date.now();
+    for (let cycle = 0; cycle < CYCLES; cycle += 1) {
+      // A source with a trim of its own, added, loaded and played, and a trim on the source that
+      // stays: every graph a cycle builds goes again before the next one starts.
+      await page.evaluate((round) => {
+        const source = `profile-${round}`;
+        window.base.send({ t: "source.add", source, name: source });
+        window.base.send({ t: "source.load", source, ref: { gen: "sine" } });
+        window.base.send({ t: "effect.add", source, id: "t", effect: "trim" });
+        window.base.send({ t: "source.play", source });
+        window.base.send({ t: "effect.add", source: "a", id: `t-${round}`, effect: "trim" });
+      }, cycle);
+      await page.waitForFunction((round) => {
+        const probe = window.base.probe();
+        return probe.sources[`profile-${round}`]?.playing && probe.sources.a.effects.length === 1;
+      }, cycle);
+      await page.evaluate((round) => {
+        window.base.send({ t: "source.remove", source: `profile-${round}` });
+        window.base.send({ t: "effect.remove", source: "a", instance: `t-${round}` });
+      }, cycle);
+      await page.waitForFunction(
+        (round) =>
+          !(`profile-${round}` in window.base.probe().sources) &&
+          window.base.probe().sources.a.effects.length === 0,
+        cycle,
+      );
+    }
+    const churnMs = Date.now() - churnStarted;
+
+    let profile = null;
+    if (cpu) ({ profile } = await cdp.send("Profiler.stop"));
+
+    at("collecting garbage");
+    await cdp.send("HeapProfiler.collectGarbage");
+    const after = { counters: await metrics(cdp), objects: await liveObjects(cdp) };
+    // An audio node's wrapper is let go a block or two after the JS side drops it, so the settled
+    // column is read once two collections in a row agree (0017).
+    at("letting the graph settle");
+    let settled = after;
+    for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+      await cdp.send("HeapProfiler.collectGarbage");
+      const next = { counters: await metrics(cdp), objects: await liveObjects(cdp) };
+      const still = sameCounts(next.objects, settled.objects);
+      settled = next;
+      if (still) break;
+    }
+
+    section(`counters, across ${CYCLES} churn cycles (${churnMs}ms): before, after, settled`);
+    for (const name of COUNTERS) {
+      const from = before.counters[name];
+      if (from === undefined) {
+        row(name, dim("not reported by this Chromium"));
+        continue;
+      }
+      const megabytes = name === "JSHeapUsedSize";
+      const fixed = (value) => (megabytes ? (value / 1_048_576).toFixed(2) : String(value));
+      const unit = megabytes ? " MB" : "";
+      const rest = settled.counters[name];
+      row(
+        name,
+        `${fixed(from)}${unit} → ${fixed(after.counters[name])}${unit} → ${fixed(rest)}${unit}  ` +
+          dim(`(${rest - from > 0 ? "+" : ""}${fixed(rest - from)}${unit} settled)`),
+      );
+    }
+    note("read the settled column. scripts/smoke.d/leaks.js is where a count becomes an");
+    note("assertion; these numbers assert nothing.");
+
+    section("live objects by prototype: before, straight after, and settled");
+    for (const expression of PROTOTYPES) {
+      const from = before.objects[expression];
+      const rest = settled.objects[expression];
+      const name = expression.replace(".prototype", "");
+      const stranded = rest - from;
+      // Held on purpose: the decode cache keeps buffers, and a Float32Array is anyone's.
+      const held = name === "AudioBuffer" || name === "Float32Array";
+      marked(
+        held ? dim("·") : mark(stranded === 0),
+        name,
+        `${from} → ${after.objects[expression]} → ${rest}  (${
+          held || stranded === 0 ? dim(`${signed(stranded)} settled`) : bad(`${signed(stranded)} settled`)
+        })`,
+      );
+    }
+    note("the middle column trails the release; only the settled one means anything.");
+
+    at("measuring render load");
+    section("render load, during a second of real playback");
+    const audioLoad = await page.evaluate(async () => {
+      const base = window.base;
+      base.send({ t: "source.add", source: "load", name: "Load" });
+      base.send({ t: "source.load", source: "load", ref: { gen: "sine" } });
+      base.measureRenderLoad(true);
+      base.send({ t: "source.play", source: "load" });
+      // A measurement of real playback takes real time: this is the profiler, not a test.
+      await new Promise((slept) => {
+        setTimeout(slept, 1_000);
+      });
+      const load = base.stats().audioLoad;
+      base.measureRenderLoad(false);
+      base.send({ t: "source.remove", source: "load" });
+      return load;
+    });
+    row("audioLoad", audioLoad === null ? dim("not reported by this Chromium") : audioLoad.toFixed(4));
+    note("headless renders to a null sink, so a figure here may be vacuous.");
+
+    at("sampling frame cost");
+    section("frame cost, over 60 frames");
+    const frames = await page.evaluate(
+      () =>
+        new Promise((done) => {
+          const samples = [];
+          let last = performance.now();
+          const tick = () => {
+            const now = performance.now();
+            samples.push(now - last);
+            last = now;
+            if (samples.length < 60) requestAnimationFrame(tick);
+            else done(samples);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+    const sorted = frames.toSorted((a, b) => a - b);
+    const frameMean = frames.reduce((sum, value) => sum + value, 0) / frames.length;
+    const framePct95 = sorted[Math.floor(sorted.length * 0.95)];
+    row("min / mean / p95", `${sorted[0].toFixed(1)} / ${frameMean.toFixed(1)} / ${framePct95.toFixed(1)} ms`);
+
+    section("long tasks, since the churn began");
+    const longTasks = await page.evaluate(() => window.profileLongTasks);
+    const longestTaskMs = longTasks.length === 0 ? 0 : Math.max(...longTasks);
+    if (longTasks.length === 0) marked(ok("✓"), "none", dim("the main thread was never held past 50ms"));
+    for (const [index, duration] of longTasks.entries()) {
+      marked(bad("✗"), `#${index + 1}`, `${duration.toFixed(0)}ms`);
+    }
+
+    at("rendering offline");
+    section("offline render, wall clock against rendered time");
+    const RENDER_SECS = 2;
+    const plainRender = await timedRender(page, {
+      secs: RENDER_SECS,
+      envelopes: [
+        { t: "source.add", source: "a", name: "A" },
+        { t: "source.load", source: "a", ref: { gen: "click-train", hz: 8 } },
+        { t: "source.play", source: "a" },
+      ],
+    });
+    if (plainRender.renderMs === null) throw new Error("the plain render reported no progress");
+    const renderMs = plainRender.renderMs;
+    const realtimeFactor = (RENDER_SECS * 1_000) / renderMs;
+    row("wall / rendered", `${renderMs.toFixed(0)}ms for ${RENDER_SECS}s of audio`);
+    row("realtime factor", `${realtimeFactor.toFixed(1)}x`);
+
+    at("rendering offline through racks");
+    section("offline render through racks and lanes, wall clock against rendered time");
+    const LOADED_WARM_SECS = 8;
+    const LOADED_SECS = 8;
+    const loadedSecs = LOADED_WARM_SECS + LOADED_SECS;
+    const SOURCES = ["a", "b", "c", "d"];
+    const lane = [
+      { at: 0, value: 0.2 },
+      { at: 1, value: 1.5 },
+      { at: 2, value: 0.2 },
+    ];
+    const loaded = await timedRender(page, {
+      secs: loadedSecs,
+      fromSecs: LOADED_WARM_SECS,
+      envelopes: [
+        ...SOURCES.flatMap((source, index) => [
+          { t: "source.add", source, name: source },
+          { t: "source.load", source, ref: { gen: index % 2 === 0 ? "sine" : "noise" } },
+          { t: "effect.add", source, id: "t", effect: "trim" },
+          { t: "automation.set", source, instance: "t", param: "trim.gain", points: lane },
+          { t: "source.play", source },
+        ]),
+        { t: "effect.add", source: null, id: "m", effect: "trim" },
+        { t: "automation.set", source: null, instance: "m", param: "trim.gain", points: lane },
+        ...replayed(SOURCES, loadedSecs),
+      ],
+      wav: true,
+    });
+    if (loaded.renderMs === null) throw new Error("the loaded render reported no progress");
+    const loadedFactor = (loadedSecs * 1_000) / loaded.renderMs;
+    row("wall / rendered", `${loaded.renderMs.toFixed(0)}ms for ${loadedSecs}s of audio`);
+    row("realtime factor", `${loadedFactor.toFixed(1)}x`);
+    row("either side of the render", `${(loaded.totalMs - loaded.renderMs).toFixed(0)}ms`);
+    note("the context, worklets and loads in front of it; the fingerprint and the WAV");
+    note(`worker behind it. Of those ${loadedSecs}s, ${LOADED_WARM_SECS}s is warm-up an export drops.`);
+
+    if (profile !== null) {
+      section("CPU profile, hottest self time across the churn");
+      const total = new Map();
+      const hits = profile.samples ?? [];
+      const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+      for (const id of hits) {
+        const node = byId.get(id);
+        if (node === undefined) continue;
+        const frame = node.callFrame;
+        const key = `${frame.functionName || "(anonymous)"} ${frame.url.split("/").pop()}:${frame.lineNumber}`;
+        total.set(key, (total.get(key) ?? 0) + 1);
+      }
+      const ranked = [...total.entries()].toSorted((a, b) => b[1] - a[1]).slice(0, 12);
+      if (ranked.length === 0) row("no samples", "the churn was too short to sample");
+      for (const [key, count] of ranked) row(`${((count / hits.length) * 100).toFixed(1)}%`, key);
+    }
+
+    if (heap) {
+      at("writing a heap snapshot");
+      const path =
+        heapPath ??
+        join(tmpdir(), `web-audio-base-${new Date().toISOString().replaceAll(/[:.]/gu, "-")}.heapsnapshot`);
+      const chunks = [];
+      const collect = ({ chunk }) => chunks.push(chunk);
+      cdp.on("HeapProfiler.addHeapSnapshotChunk", collect);
+      await cdp.send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
+      cdp.off("HeapProfiler.addHeapSnapshotChunk", collect);
+      const text = chunks.join("");
+      await writeFile(path, text);
+      section("heap snapshot");
+      row("written", path);
+      row("size", `${(text.length / 1_048_576).toFixed(1)} MB`);
+      note("open it in Chrome DevTools, Memory, Load, and diff two of them by hand.");
+    }
+
+    const record = {
+      at: new Date().toISOString(),
+      sha: revision(),
+      cycles: CYCLES,
+      ...(acceptWhy === undefined ? {} : { accepted: acceptWhy }),
+      metrics: {
+        realtimeFactor,
+        renderMs,
+        loadedFactor,
+        loadedRenderMs: loaded.renderMs,
+        loadedOutsideMs: loaded.totalMs - loaded.renderMs,
+        churnMs,
+        framePct95,
+        frameMean,
+        heapDeltaMb: (settled.counters.JSHeapUsedSize - before.counters.JSHeapUsedSize) / 1_048_576,
+        longestTaskMs,
+        longTaskCount: longTasks.length,
+        audioLoad,
+        settled: Object.fromEntries(
+          PROTOTYPES.map((expression) => [
+            expression.replace(".prototype", ""),
+            settled.objects[expression] - before.objects[expression],
+          ]),
+        ),
+      },
+    };
+
+    const past = compare ? readHistory() : [];
+    if (compare) {
+      for (const line of trendLines(record, past, { cycles: CYCLES, colour: COLOUR })) say(line);
+    }
+    if (noRecord || cpu || heap) {
+      if (!noRecord) {
+        say("");
+        note("not recorded: --cpu and --heap cost time the code did not.");
+      }
+    } else {
+      await appendFile(HISTORY, `${JSON.stringify(record)}\n`);
+      if (acceptWhy !== undefined) {
+        say("");
+        note(`baseline reset here: ${acceptWhy}`);
+        note("runs before this one are no longer compared against.");
+      }
+    }
+    if (json) console.log(JSON.stringify(record));
+    if (compare) {
+      say("");
+      say(`  ${verdictLine(record, past, { cycles: CYCLES, colour: COLOUR })}`);
+    }
+    say("");
+  } finally {
+    at("shutting down");
+    await cdp.detach().catch(() => {});
+    await session.close();
+  }
+};
+
+await main();

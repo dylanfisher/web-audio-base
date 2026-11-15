@@ -30,3 +30,7 @@ coverage/
 # Untracked working state that outlives a session: plans in progress, handoffs,
 # screenshots, cloned reference docs. See docs/map.md.
 tmp/
+
+# This machine's own profiler numbers. Never committed: a run compared against another machine's
+# measures the machines (docs/decisions/0017).
+.profile-history.jsonl

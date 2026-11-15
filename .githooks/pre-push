@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Measure at the end of a feature, which is what a push is.
+#
+# ./scripts/check runs per change and asserts on counts. This runs per push and measures the
+# continuous numbers the gate refuses to assert on, against this machine's own recorded runs
+# (docs/decisions/0017).
+#
+# It cannot fail a push: the exit is a literal 0 on the last line. A hook that can block a push gets
+# --no-verify'd, a skipped hook records nothing, and a thin history makes the next comparison
+# meaningless, so the whole mechanism depends on being ignorable.
+#
+#   BASE_NO_PROFILE=1 git push    skip it entirely
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -n "${BASE_NO_PROFILE:-}" ]; then
+  printf '\033[2mpre-push: profiling skipped (BASE_NO_PROFILE).\033[0m\n'
+  exit 0
+fi
+
+# A push can come from somewhere that never sourced a shell profile (a GUI client, an editor), and
+# a version manager keeps node on a PATH only that profile sets. Look where fnm keeps its default
+# before giving up; with still no node, skip, because a missed measurement is no reason to block.
+if ! command -v node >/dev/null 2>&1; then
+  for bin in \
+    "${FNM_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/fnm}/aliases/default/bin" \
+    "$HOME/Library/Application Support/fnm/aliases/default/bin" \
+    /opt/homebrew/bin \
+    /usr/local/bin; do
+    if [ -x "$bin/node" ]; then
+      PATH="$bin:$PATH"
+      break
+    fi
+  done
+fi
+if ! command -v node >/dev/null 2>&1; then
+  printf '\033[2mpre-push: profiling skipped (no node on PATH).\033[0m\n'
+  exit 0
+fi
+
+# Git feeds the pushed refs on stdin. Nothing below reads them, so the pipe is not handed on.
+./scripts/profile </dev/null
+measured=$?
+
+# The comparison exits 0 whatever it finds, so a non-zero here is a crash or the deadline, and
+# nothing was recorded. Say so, because the next comparison reads a thinner history. Still 0.
+if [ "$measured" -ne 0 ]; then
+  printf '\033[31mpre-push: the profiler did not finish (exit %s); nothing was recorded.\033[0m\n' "$measured"
+  printf '\033[2mThe push is not blocked. Run ./scripts/profile to see it fail.\033[0m\n'
+fi
+
+exit 0
