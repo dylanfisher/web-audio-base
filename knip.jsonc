@@ -6,7 +6,6 @@
     "@base-ui/react",
     "@phosphor-icons/react",
     "class-variance-authority",
-    "zustand",
     // Run from scripts/, which knip does not read: jscpd by scripts/check, playwright by
     // scripts/setup to install Chromium.
     "jscpd",
