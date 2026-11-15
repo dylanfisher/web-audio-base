@@ -13,8 +13,9 @@ import { fail, report } from "./harness.js";
 const RELEASE_SECS = 20;
 
 /**
- * How many megabytes of array backing store an export may leave behind. Not zero, because the page
- * collects between the two reads and a fraction either way is the page being a page. The claim
+ * How many megabytes of array backing store an export may leave behind: the one byte bound the gate
+ * holds, allowed by 0017 because a leak here is megabytes. Not zero, because the page collects
+ * between the two reads and a fraction either way is the page being a page. The claim
  * prints the real number every time, so the day it creeps up is visible.
  *
  * Measured on 2026-11-15 in Playwright 1.65.1's Chromium: 0.00 MB, and 0.02 MB with
