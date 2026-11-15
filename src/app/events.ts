@@ -89,6 +89,9 @@ export type EventBody =
       to: number;
     }
   | { t: "session.rewound" }
+  // A checkpoint restored. What it changed is the session itself, which probe() reads.
+  | { t: "history.undone" }
+  | { t: "history.redone" }
   // A scheduling deadline missed. Never swallowed, always on the log.
   | { t: "xrun"; detail: string }
   | { t: "error"; detail: string };

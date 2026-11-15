@@ -11,10 +11,18 @@ import { assertDurableText, finite, flag, isRecord } from "@/lib/guards";
 import { assertSourceRef } from "@/lib/source";
 import { assertRackId, assertSourceId } from "@/state/store";
 
-import type { Command, DurableEditCommand } from "./commands";
+import type { Command, DurableEditCommand, GroupedEditCommand } from "./commands";
 
-/** Where a command stands with history: `durable` enters it, `none` never does. */
-type HistoryClass<T extends Command["t"]> = T extends DurableEditCommand["t"] ? "durable" : "none";
+/**
+ * Where a command stands with history. `group` is a durable edit a `history.group` may also hold;
+ * `alone` is durable but only on its own, because it is a group under another name or re-roots
+ * history; `none` never enters it.
+ */
+type HistoryClass<T extends Command["t"]> = T extends GroupedEditCommand["t"]
+  ? "group"
+  : T extends DurableEditCommand["t"]
+    ? "alone"
+    : "none";
 
 /**
  * Which commands enter history. Adding a command needs an answer here, and the compiler checks
@@ -22,21 +30,21 @@ type HistoryClass<T extends Command["t"]> = T extends DurableEditCommand["t"] ? 
  * of `!==` could not do.
  */
 const COMMAND_HISTORY = {
-  "source.add": "durable",
-  "source.remove": "durable",
-  "source.reorder": "durable",
-  "source.activate": "durable",
-  "source.load": "durable",
-  "source.mute": "durable",
-  "source.rename": "durable",
-  "param.set": "durable",
-  "automation.set": "durable",
-  "automation.span": "durable",
-  "automation.bounds": "durable",
-  "effect.add": "durable",
-  "effect.bypass": "durable",
-  "effect.remove": "durable",
-  "effect.reorder": "durable",
+  "source.add": "group",
+  "source.remove": "group",
+  "source.reorder": "group",
+  "source.activate": "group",
+  "source.load": "group",
+  "source.mute": "group",
+  "source.rename": "group",
+  "param.set": "group",
+  "automation.set": "group",
+  "automation.span": "group",
+  "automation.bounds": "group",
+  "effect.add": "group",
+  "effect.bypass": "group",
+  "effect.remove": "group",
+  "effect.reorder": "group",
   "source.play": "none",
   "source.play.toggle": "none",
   "source.pause": "none",
@@ -45,10 +53,13 @@ const COMMAND_HISTORY = {
   "session.rewind": "none",
   "session.silence": "none",
   "gesture.end": "none",
+  "history.group": "none",
+  "history.undo": "none",
+  "history.redo": "none",
 } as const satisfies { [T in Command["t"]]: HistoryClass<T> };
 
 /** The class of an untyped wire `t`, or `none` for a string that names no command at all. */
-function historyClassOf(value: unknown): "durable" | "none" {
+function historyClassOf(value: unknown): "group" | "alone" | "none" {
   if (typeof value !== "string" || !Object.hasOwn(COMMAND_HISTORY, value)) return "none";
   // hasOwn narrowed the untyped wire string to this exhaustive registry's keys.
   // oxlint-disable-next-line no-unsafe-type-assertion
@@ -57,17 +68,21 @@ function historyClassOf(value: unknown): "durable" | "none" {
 
 /** Whether this command enters history: the one question a typed command still has to ask. */
 export const isDurableEdit = (command: Command): command is DurableEditCommand =>
-  historyClassOf(command.t) === "durable";
+  historyClassOf(command.t) !== "none";
+
+/** Whether a group may hold this command, which is also whether its shape is checked here. */
+export const isGroupableEdit = (command: Command): command is GroupedEditCommand =>
+  historyClassOf(command.t) === "group";
 
 /**
  * Which durable commands take a rack address rather than a source's id, read off the union
  * itself: a command whose `source` admits null is one the master may be named on.
  */
 type RackAddressed = {
-  [T in DurableEditCommand["t"]]: null extends Extract<DurableEditCommand, { t: T }>["source"]
+  [T in GroupedEditCommand["t"]]: null extends Extract<GroupedEditCommand, { t: T }>["source"]
     ? T
     : never;
-}[DurableEditCommand["t"]];
+}[GroupedEditCommand["t"]];
 
 /**
  * And the list itself, checked against that type both ways: `satisfies` refuses a name that is
@@ -108,18 +123,21 @@ function assertLaneAddress(
 }
 
 /**
- * The one wire validation of a durable command, declared once so every path one arrives by is
- * held to the same shape. A shape check only: whether the session holds the source it names is
- * the reducer's question.
+ * The one wire validation of a groupable command, for both paths one arrives by: inside a
+ * `history.group`, where the whole group is proved before any of it runs, and alone through
+ * `execute()`. Declared once, because declared twice it is a command refused in a group and
+ * taken alone. A shape check only: whether the session holds the source it names is the
+ * reducer's question.
  */
-// One flat branch per durable command: the length tracks how many commands there are, and every
+// One flat branch per groupable command: the length tracks how many commands there are, and every
 // branch is a shape check with no state.
 // oxlint-disable-next-line max-lines-per-function
-export function assertDurableEdit(command: unknown): asserts command is DurableEditCommand {
-  if (!isRecord(command) || historyClassOf(command.t) !== "durable") {
-    throw new TypeError(
-      `not a durable command: ${String(isRecord(command) ? command.t : command)}`,
-    );
+export function assertGroupedEdit(command: unknown): asserts command is GroupedEditCommand {
+  if (!isRecord(command) || typeof command.t !== "string") {
+    throw new TypeError("history.group command is not an object with a type");
+  }
+  if (historyClassOf(command.t) !== "group") {
+    throw new TypeError(`history.group contains a non-groupable command: ${command.t}`);
   }
   const raw = command;
   // A rack-addressed command may name the master, which is no source and so no source id.
@@ -190,4 +208,10 @@ export function assertDurableEdit(command: unknown): asserts command is DurableE
     case "source.reorder":
       assertListIndex(raw.index, "source");
   }
+}
+
+/** A `history.group` payload, proved to be the list of groupable commands it claims to be. */
+export function assertGroupedEdits(commands: unknown): asserts commands is GroupedEditCommand[] {
+  if (!Array.isArray(commands)) throw new TypeError("history.group commands must be an array");
+  for (const command of commands) assertGroupedEdit(command);
 }

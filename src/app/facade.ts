@@ -4,11 +4,18 @@
  * @instead What a command does → src/app/execute.ts. The shape checks untyped input passes →
  *   src/app/wire.ts. This file wires the pieces together and owns their shared state.
  */
+// The composition root of the store, bus, queue, history and graph: past the soft cap and under
+// the hard one, because every member is a few lines of delegation into the state this one closure
+// owns. `max-lines` has no per-site form, so this is the only shape it can take.
+// oxlint-disable max-lines
 import { clearMasterPeek, emptyMasterPeek, type MasterPeek } from "@/audio/context";
 import { clearSourcePeek, emptySourcePeek, type SourcePeek } from "@/audio/sourcePeek";
 import { LOOKAHEAD_SECS } from "@/audio/transport";
+import { fromIds } from "@/lib/records";
+import { sessionSnapshot, type Session } from "@/state/session";
 import {
   createSessionStore,
+  replaceSession,
   sourceIdsOf,
   type RackId,
   type SessionReader,
@@ -19,14 +26,18 @@ import {
 import type { Emit, Engine } from "./audioEngine";
 import { EventBus } from "./bus";
 import type { Clock } from "./clock";
-import type { Command, Envelope } from "./commands";
-import type { Event } from "./events";
-import { execute } from "./execute";
+import type { Command, Envelope, GroupedEditCommand } from "./commands";
 // The composition root names each piece it joins once: the count is how many pieces there are.
 // oxlint-disable-next-line import/max-dependencies
+import type { Event, EventBody } from "./events";
+import { execute } from "./execute";
+import { gestureOf, groupGesture, SessionHistory, type HistoryState } from "./history";
 import { CommandQueue } from "./queue";
+import { restoredSessionState } from "./restore";
+import { playingPositions } from "./restorePositions";
 import type { Runtime } from "./runtime";
 import { BYTES_PER_MB, HEAP_READ_INTERVAL_MS, heapMb, type Stats } from "./stats";
+import { assertGroupedEdits, isDurableEdit } from "./wire";
 
 export { HEAP_READ_INTERVAL_MS };
 
@@ -36,6 +47,16 @@ export { HEAP_READ_INTERVAL_MS };
  * envelope's own `at` is stated on.
  */
 type Probe = { at: number } & SessionState;
+
+/** A graph with no storage behind it can read no blob at all. */
+const readStored = (): Promise<ArrayBuffer | null> => Promise.resolve(null);
+
+/** The live state a checkpoint becomes with no graph: nothing is loaded, so nothing lasts. */
+const silentState = (target: Session): SessionState =>
+  restoredSessionState(
+    target,
+    fromIds(sourceIdsOf(target.sourceList), () => 0),
+  );
 
 /**
  * How late a command may be delivered before it is an xrun. The live host pumps on an interval,
@@ -76,6 +97,20 @@ export type Instrument = {
   masterPeek(): Readonly<MasterPeek>;
   /** The session for subscribers, read-only by type: every write still goes through `send()`. */
   state: SessionReader;
+  /** Whether there is anything to undo or redo, for a surface that greys its buttons out. */
+  history: {
+    getState: () => HistoryState;
+    subscribe: (listener: () => void) => () => void;
+  };
+};
+
+/** What an instrument may be handed beside its clock and its graph. */
+export type InstrumentOptions = {
+  /**
+   * The wall clock, in milliseconds, that history times a gesture's quiet on: a hand moves in the
+   * room, so it is not the audio clock. `performance.now` unless a test holds it still.
+   */
+  wall?: () => number;
 };
 
 /**
@@ -90,6 +125,7 @@ export type Instrument = {
 export function createInstrument(
   clock: Clock,
   makeEngine?: (store: SessionStore, emit: Emit) => Engine,
+  options: InstrumentOptions = {},
 ): Instrument {
   const store = createSessionStore();
   const bus = new EventBus(clock);
@@ -103,6 +139,142 @@ export function createInstrument(
    * instead, and `probe().at` is the clock less it.
    */
   let runFrom = 0;
+  const history = new SessionHistory(sessionSnapshot(store.getState()), options.wall);
+  const take = (): Session => sessionSnapshot(store.getState());
+  /**
+   * Bumped by every durable edit and every restore: a restore that awaited the graph and finds it
+   * moved has been overtaken by later intent, and lands nowhere.
+   */
+  let intent = 0;
+  /**
+   * The serial chain restores and rollbacks run on, so two never prepare against each other's
+   * session. Each operation's own caller hears its failure, so the chain only orders.
+   */
+  let tail: Promise<unknown> = Promise.resolve();
+  const onTail = <T>(work: () => Promise<T>): Promise<T> => {
+    const operation = tail.then(work);
+    tail = operation.then(
+      () => null,
+      () => null,
+    );
+    return operation;
+  };
+  /** The one peek object a restore reads every carried playhead through. */
+  const restoreScratch = emptySourcePeek();
+
+  /**
+   * Put `target` into the graph and the store, or with no graph into the store alone. Every
+   * playing source the target gives the same sound is seeked to where it was and played again on
+   * the far side of the commit, which is told so it reports no stop (0006). `current` is asked
+   * once the graph is prepared, and false discards it: the target lands nowhere.
+   */
+  const land = async (target: Session, current: () => boolean): Promise<boolean> => {
+    if (engine === null) {
+      if (!current()) return false;
+      replaceSession(store, silentState(target));
+      return true;
+    }
+    const prepared = await engine.prepareRestore(target, readStored);
+    if (!current()) {
+      prepared.discard();
+      return false;
+    }
+    const resuming = playingPositions(engine, store, target, restoreScratch);
+    prepared.commit(new Set(resuming.keys()));
+    // Seek before the session is replaced and play after it: the seek only holds a position in
+    // state about to be overwritten, and by the play the store reads as the playing source it
+    // never stopped being.
+    for (const [source, position] of resuming) engine.seek(source, position);
+    replaceSession(
+      store,
+      restoredSessionState(target, prepared.durations, new Set(resuming.keys())),
+    );
+    for (const source of resuming.keys()) engine.play(source);
+    return true;
+  };
+
+  /**
+   * `target` landed, unless a later intent overtakes it while the graph is prepared: then it
+   * lands nowhere, and the log says so under `what`.
+   */
+  const restoreCheckpoint = (target: Session, what: Command["t"]): Promise<boolean> => {
+    const token = ++intent;
+    const current = (): boolean => {
+      if (token === intent) return true;
+      bus.emit({ t: "error", detail: `${what}: overtaken by a later edit, so it lands nowhere` });
+      return false;
+    };
+    return onTail(() => land(target, current));
+  };
+
+  const step = async (way: "undo" | "redo"): Promise<void> => {
+    const target = way === "undo" ? history.undoTarget() : history.redoTarget();
+    if (target === null) {
+      bus.emit({ t: "error", detail: `history.${way}: ${way} history is empty` });
+      return;
+    }
+    const current = take();
+    if (!(await restoreCheckpoint(target, `history.${way}`))) return;
+    if (way === "undo") history.commitUndo(current);
+    else history.commitRedo(current);
+    bus.emit({ t: way === "undo" ? "history.undone" : "history.redone" });
+  };
+
+  /**
+   * A failed group's way back: the snapshot from before it, landed on the serial chain the way an
+   * undo is, so a source that was playing keeps playing. It overtakes anything in flight.
+   */
+  const rollBack = (before: Session, failure: unknown): Promise<void> => {
+    intent++;
+    return onTail(async () => {
+      try {
+        await land(before, () => true);
+      } catch (rollbackError) {
+        throw new Error(`history.group rollback failed after ${String(failure)}`, {
+          cause: rollbackError,
+        });
+      }
+    });
+  };
+
+  /**
+   * One entry for an ordered list of edits. Its events are held until every command took, so a
+   * group that fails publishes none of them; an error any of them would log is the failure. The
+   * way back is built only when a command fails, from a snapshot taken before the first.
+   */
+  const historyGroup = async (commands: GroupedEditCommand[]): Promise<void> => {
+    assertGroupedEdits(commands);
+    // Before anything runs, so a group that throws still closes what was open: a group never
+    // joins the entry before it.
+    history.endGesture();
+    const before = take();
+    // A newer intent for any restore in flight; loads and the rest are left alone.
+    intent++;
+    const held: { body: EventBody; at: number }[] = [];
+    const groupRuntime: Runtime = {
+      ...runtime,
+      bus: {
+        emit: (body, at) => {
+          if (body.t === "error") throw new Error(body.detail);
+          held.push({ body, at: at ?? clock.now() });
+        },
+      },
+    };
+    try {
+      for (const command of commands) {
+        // In order, even when a command's work outlives its call.
+        // oxlint-disable-next-line no-await-in-loop
+        await execute(command, groupRuntime);
+      }
+    } catch (error) {
+      await rollBack(before, error);
+      throw error;
+    }
+    // A group about one value opens the gesture the rest of that drag's plain sets then join.
+    history.record(take, groupGesture(commands));
+    for (const { body, at } of held) bus.emit(body, at);
+  };
+
   const runtime: Runtime = {
     store,
     bus,
@@ -110,6 +282,42 @@ export function createInstrument(
     rewind: () => {
       runFrom = clock.now();
     },
+    historyUndo: () => step("undo"),
+    historyRedo: () => step("redo"),
+    historyGroup,
+    historyEndGesture: history.endGesture,
+  };
+
+  /** A group still running: every command after it waits, so a group's order is the log's. */
+  let groupTail: Promise<void> | null = null;
+  const run = (cmd: Command): void | Promise<void> => {
+    if (groupTail !== null) {
+      const after = (): void | Promise<void> => run(cmd);
+      return groupTail.then(after, after);
+    }
+    if (cmd.t === "history.group") {
+      const operation = Promise.resolve(execute(cmd, runtime));
+      const settled = operation.finally(() => {
+        if (groupTail === settled) groupTail = null;
+      });
+      groupTail = settled;
+      return settled;
+    }
+    if (!isDurableEdit(cmd)) return execute(cmd, runtime);
+    intent++;
+    const gesture = gestureOf(cmd);
+    // Before the write, because a held checkpoint reads the store when it is spent: a command
+    // under another key settles the drag first, and a move of the same drag settles nothing.
+    history.settleFor(gesture);
+    const completion = execute(cmd, runtime);
+    if (completion === undefined) {
+      history.record(take, gesture);
+      return;
+    }
+    return (async () => {
+      await completion;
+      history.record(take, gesture);
+    })();
   };
   // The peek scratch: one object per source, minted on its first read and refilled after that.
   const scratch = new Map<RackId, SourcePeek>();
@@ -145,7 +353,11 @@ export function createInstrument(
       bus.emit({ t: "xrun", detail: `${cmd.t} delivered ${(late * 1000).toFixed(1)}ms late` });
     }
     try {
-      execute(cmd, runtime);
+      const completion = run(cmd);
+      // Work that outlives the call has no caller to throw to by the time it fails.
+      completion?.catch((error: unknown) => {
+        bus.emit({ t: "error", detail: `${cmd.t}: ${String(error)}` });
+      });
     } catch (error) {
       if (ticket === syncTicket) throw error;
       bus.emit({ t: "error", detail: `${cmd.t}: ${String(error)}` });
@@ -218,5 +430,6 @@ export function createInstrument(
       return masterScratch;
     },
     state: { getState: store.getState, subscribe: store.subscribe },
+    history: { getState: history.getState, subscribe: history.subscribe },
   };
 }

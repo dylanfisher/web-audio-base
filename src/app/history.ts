@@ -9,7 +9,7 @@ import { paramKey } from "@/audio/params";
 import type { BlobId } from "@/lib/source";
 import { sessionBlobIds, type Session } from "@/state/session";
 
-import type { Command } from "./commands";
+import type { Command, GroupedEditCommand } from "./commands";
 
 /** The one bound on how many completed entries can be undone. */
 export const HISTORY_CAP = 100;
@@ -34,6 +34,18 @@ export const gestureOf = (cmd: Command): string | null =>
   cmd.t === "param.set" || cmd.t === "automation.set"
     ? JSON.stringify([cmd.source, paramKey(cmd.instance ?? null, cmd.param)])
     : null;
+
+/**
+ * The same key for a whole group, when every command in it is about that one value, which is
+ * what the first move of a drag over an automated knob is: the lane cleared and the value that
+ * replaces it, in one entry the rest of the drag then joins.
+ */
+export const groupGesture = (commands: readonly GroupedEditCommand[]): string | null => {
+  const first = commands[0];
+  if (first === undefined) return null;
+  const key = gestureOf(first);
+  return key !== null && commands.every((command) => gestureOf(command) === key) ? key : null;
+};
 
 /**
  * A checkpoint's one JSON, computed once per checkpoint rather than once per comparison. The
