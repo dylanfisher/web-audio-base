@@ -90,6 +90,10 @@ run format    node_modules/.bin/oxfmt --check .
 run lint      ./scripts/lint
 run typecheck node_modules/.bin/tsc --noEmit
 run arch      ./scripts/arch
+# A closure handed to the page runs in the browser, where the script's imports do not exist. A
+# script outside the gate, such as a profiler, runs its closures only when someone runs it, so
+# an import inside one is caught here by reading, or not until then.
+run closures  ./scripts/closures
 # Principles 1 and 3 by tool: a block of eight or more lines that appears twice in src/, and
 # public API nothing outside its module uses. Config: .jscpd.json and knip.jsonc.
 run dupes     node_modules/.bin/jscpd src
