@@ -45,9 +45,15 @@ export type MasterEffects = {
   peekLanes(out: Map<string, number>): void;
 };
 
+/**
+ * What is said when something names the master rack with no instance in it, here and in the tier
+ * above, which refuses such a command on the log in these words.
+ */
+export const MASTER_HOLDS_NO_PARAMS = "the master rack holds no parameter of its own";
+
 /** The master holds no parameter of its own, so every lane and value names an instance. */
 const named = (instance: EffectInstanceId | null): EffectInstanceId => {
-  if (instance === null) throw new Error("the master rack holds no parameter of its own");
+  if (instance === null) throw new Error(MASTER_HOLDS_NO_PARAMS);
   return instance;
 };
 

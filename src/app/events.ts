@@ -4,8 +4,11 @@
  * @instead What may be asked of the instrument → src/app/commands.ts. Stamping and delivery →
  *   src/app/bus.ts.
  */
+import type { EffectInstanceId } from "@/audio/effects/contract";
+import type { EffectId } from "@/audio/effects/registry";
+import type { ParamId } from "@/audio/params";
 import type { StopReason } from "@/audio/sourceReport";
-import type { SourceId } from "@/state/store";
+import type { RackId, SourceId } from "@/state/store";
 
 export type EventBody =
   // A source arriving and leaving are the two facts every other source event depends on.
@@ -26,6 +29,47 @@ export type EventBody =
   // Said as the state the source is now in, never as the press that changed it.
   | { t: "source.mute.changed"; source: SourceId; muted: boolean }
   | { t: "source.renamed"; source: SourceId; name: string }
+  // `instance` is absent for a source's own parameter; the value is the one applied, clamped.
+  | {
+      t: "param.changed";
+      source: RackId;
+      instance?: EffectInstanceId;
+      param: ParamId;
+      value: number;
+    }
+  // Every rack event names the instance that moved and what it is an instance of, because two
+  // instances can be the same effect (0003).
+  | {
+      t: "effect.added";
+      source: RackId;
+      instance: EffectInstanceId;
+      effect: EffectId;
+      index: number;
+    }
+  // Named for the change, because it carries both directions.
+  | {
+      t: "effect.bypass.changed";
+      source: RackId;
+      instance: EffectInstanceId;
+      effect: EffectId;
+      bypassed: boolean;
+    }
+  // `index` is where the instance was, so a reader knows what left the signal order.
+  | {
+      t: "effect.removed";
+      source: RackId;
+      instance: EffectInstanceId;
+      effect: EffectId;
+      index: number;
+    }
+  | {
+      t: "effect.reordered";
+      source: RackId;
+      instance: EffectInstanceId;
+      effect: EffectId;
+      from: number;
+      to: number;
+    }
   | { t: "session.rewound" }
   // A scheduling deadline missed. Never swallowed, always on the log.
   | { t: "xrun"; detail: string }

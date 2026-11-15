@@ -5,7 +5,7 @@
  *   reached.
  * @instead What a command does once they are answered → src/app/execute.ts.
  */
-import { sourceIn, type SourceId } from "@/state/store";
+import { sourceIn, type RackId, type SourceId } from "@/state/store";
 
 import type { Engine } from "./audioEngine";
 import type { Command } from "./commands";
@@ -28,3 +28,6 @@ export function refuseUnloaded(rt: Runtime, source: SourceId): boolean {
   rt.bus.emit({ t: "error", detail: `source ${source} has nothing loaded` });
   return true;
 }
+
+/** What a rack is called on the log: a source by its id, and the master by name. */
+export const rackSaid = (rack: RackId): string => (rack === null ? "master" : `source ${rack}`);

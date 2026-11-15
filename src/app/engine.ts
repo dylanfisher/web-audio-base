@@ -12,13 +12,18 @@
  */
 import { createMasterBus } from "@/audio/context";
 import { createDecodeCache } from "@/audio/decodeCache";
+import type { EffectInstanceId } from "@/audio/effects/contract";
 import { renderGenBuffer } from "@/audio/genBuffer";
 import { createSourceVoice } from "@/audio/source";
 import type { SourceVoice } from "@/audio/sourceVoice";
+import { MASTER_HOLDS_NO_PARAMS } from "@/audio/masterEffects";
 import { SOURCE_REPORTER } from "@/audio/worklet";
-import { patchSource, type SourceId, type SessionStore } from "@/state/store";
+import { patchSource, type RackId, type SourceId, type SessionStore } from "@/state/store";
 
 import type { Emit, Engine } from "./audioEngine";
+// The host composes the graph's owners below it, one import each: the count is how many there are.
+// oxlint-disable-next-line import/max-dependencies
+import { silenceRacks, type RackBuilder } from "./rackRebuild";
 
 /**
  * A decoded buffer, refused when it holds no frames. Accepting one would hand a voice a buffer
@@ -28,6 +33,19 @@ function framed(buffer: AudioBuffer): AudioBuffer {
   if (buffer.length === 0) throw new RangeError("decoded audio has no frames");
   return buffer;
 }
+
+/**
+ * The instance a call on the master names. The master holds no parameter of its own, so a value
+ * arriving there without one is a caller that skipped the reducer's guard: loud rather than
+ * written onto nothing.
+ */
+function onMaster(instance: EffectInstanceId | null): EffectInstanceId {
+  if (instance === null) throw new TypeError(MASTER_HOLDS_NO_PARAMS);
+  return instance;
+}
+
+/** The rewires a rack takes wherever it stands, so one address resolves to either. */
+type RackHost = RackBuilder & Pick<SourceVoice, "reorderEffects">;
 
 /**
  * `AudioContext.renderCapacity` is in the Web Audio spec but not in lib.dom, and it is read in
@@ -91,6 +109,12 @@ export function createAudioEngine(
     if (found === undefined) throw new Error(`no voice for source ${source}`);
     return found;
   };
+
+  /**
+   * The rack one address names: a source's voice, or the master's own (master instances go
+   * through the bus's rack), the one narrowing every rack call goes through.
+   */
+  const rackAt = (source: RackId): RackHost => (source === null ? master.effects : voice(source));
 
   /** Hand a buffer to a voice; the load halts it, and whatever it held is forgotten. */
   const accept = (source: SourceId, buffer: AudioBuffer): number => {
@@ -158,6 +182,28 @@ export function createAudioEngine(
     planned: (source) => voice(source).planned(),
     setMuted: (source, muted) => {
       voice(source).setMuted(muted);
+    },
+    setParam: (source, instance, param, value) => {
+      if (source === null) master.effects.setParam(onMaster(instance), param, value);
+      else voice(source).setParam(instance, param, value);
+    },
+    addEffect: (source, instance, effect, values) =>
+      rackAt(source).addEffect(instance, effect, values),
+    setEffectBypass: (source, instance, bypassed) => {
+      rackAt(source).setEffectBypass(instance, bypassed);
+    },
+    removeEffect: (source, instance) => {
+      rackAt(source).removeEffect(instance);
+    },
+    reorderEffects: (source, order) => {
+      rackAt(source).reorderEffects(order);
+    },
+    endGesture: () => {
+      for (const held of voices.values()) held.endGesture();
+      master.effects.endGesture();
+    },
+    silence: () => {
+      silenceRacks(master.effects, voices, store.getState());
     },
     peek: (source, out) => {
       if (source !== null) {

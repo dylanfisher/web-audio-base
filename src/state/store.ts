@@ -50,6 +50,12 @@ export function sourceIn<T>(sources: Readonly<Record<SourceId, T>>, source: Sour
  */
 export type RackId = SourceId | null;
 
+/** The one guard on a rack address, shared by the command wire and every reducer. */
+export function assertRackId(value: unknown, at: string): asserts value is RackId {
+  if (value === null) return;
+  assertSourceId(value, at);
+}
+
 /** What the session holds beside its sources: exactly a rack and nothing else (0004). */
 type MasterState = { effects: SessionEffect[] };
 
@@ -76,6 +82,19 @@ export type SessionState = {
   /** The rack every source sums into before the limiter (0004). */
   master: MasterState;
 };
+
+/**
+ * What one rack address names: the instances it holds, and the source they sit on, or null for the
+ * master, which is the whole narrowing. The master holds no parameter of its own (0004).
+ */
+export type RackHeld = { effects: SessionEffect[]; owner: SourceState | null };
+
+/** The rack one address names, or a loud throw for a source the session does not hold. */
+export function rackIn(state: SessionState, rack: RackId): RackHeld {
+  if (rack === null) return { effects: state.master.effects, owner: null };
+  const owner = sourceIn(state.sources, rack);
+  return { effects: owner.effects, owner };
+}
 
 const defaultSource = (): SourceState => ({
   // Spread, not shared: each source owns its values from the moment it exists.

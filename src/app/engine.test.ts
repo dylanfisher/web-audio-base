@@ -4,8 +4,9 @@
  * The one place the real engine runs, against the fake host context, because the reports under
  * test come from the voice rather than from a double.
  */
-// One fake host plus the cases it exists for.
-// oxlint-disable max-lines-per-function
+// One fake host plus the cases it exists for; a second file would need a second copy of the
+// fixture above, which is why this one is over the soft cap.
+// oxlint-disable max-lines
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { emptyMasterPeek } from "@/audio/context";
@@ -92,6 +93,8 @@ describe("a load", () => {
   });
 });
 
+// One flat list of this subject's pinned cases: the length is how many are pinned, not logic.
+// oxlint-disable-next-line max-lines-per-function
 describe("playing is the graph's report, and nothing else", () => {
   it("reads as playing only once the audio thread says the plan started", () => {
     const { instrument, events, plan, confirmStart } = fixture();
@@ -173,6 +176,8 @@ describe("playing is the graph's report, and nothing else", () => {
   });
 });
 
+// One flat list of this subject's pinned cases: the length is how many are pinned, not logic.
+// oxlint-disable-next-line max-lines-per-function
 describe("a seek through the graph", () => {
   it("keeps a playing source playing across the restart it schedules", () => {
     const { instrument, plan, confirmStart, stops } = fixture();
@@ -356,5 +361,51 @@ describe("a mute", () => {
     expect(ramped()).toHaveLength(1);
     expect(instrument.probe().sources.a?.playing).toBe(true);
     expect(plan()).toBe(before);
+  });
+});
+
+describe("racks through the real graph", () => {
+  it("builds an instance on a source and on the master, each through its own rack", () => {
+    const { host, instrument, engine } = fixture();
+    const gains = host.gains.length;
+    instrument.send({ t: "effect.add", source: "a", id: "own", effect: "trim" });
+    instrument.send({ t: "effect.add", source: null, id: "bus", effect: "trim" });
+    // One gain stage per trim, and the master's rack holds exactly its own.
+    expect(host.gains).toHaveLength(gains + 2);
+    instrument.send({
+      t: "param.set",
+      source: null,
+      instance: "bus",
+      param: "trim.gain",
+      value: 2,
+    });
+    expect(host.gains.at(-1)?.gain.ramps.at(-1)?.[0]).toBe(2);
+    expect(() => {
+      engine.setParam(null, null, "trim.gain", 1);
+    }).toThrow(/master rack holds no parameter of its own/u);
+  });
+
+  it("silences by standing every instance up again on fresh nodes, at the session's values", () => {
+    const { host, instrument } = fixture();
+    instrument.send({ t: "effect.add", source: "a", id: "own", effect: "trim" });
+    instrument.send({ t: "effect.add", source: null, id: "bus", effect: "trim" });
+    instrument.send({
+      t: "param.set",
+      source: "a",
+      instance: "own",
+      param: "trim.gain",
+      value: 0.5,
+    });
+    instrument.send({ t: "effect.bypass", source: null, instance: "bus", bypassed: true });
+    const gains = host.gains.length;
+    const session = JSON.stringify(instrument.state.getState());
+
+    instrument.send({ t: "session.silence" });
+
+    const rebuilt = host.gains.slice(gains);
+    expect(rebuilt).toHaveLength(2);
+    // A fresh instance is built at its stored value, which is where its gain starts.
+    expect(rebuilt[0]?.gain.value).toBe(0.5);
+    expect(JSON.stringify(instrument.state.getState())).toBe(session);
   });
 });
