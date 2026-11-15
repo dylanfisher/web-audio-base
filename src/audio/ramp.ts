@@ -12,7 +12,7 @@ export const PARAM_RAMP_SECS = 0.01;
  * the main thread, so by the time the audio thread sees the call it is always slightly in the
  * past, and Chrome, asked to cancel-and-hold at a past time while a linear ramp is in flight,
  * hands the next block a computed value of 0. That is below any declared minimum, so no
- * `minValue` catches it, and a parameter used as a divisor turns it into a NaN.
+ * `minValue` catches it, and a parameter used as a divisor turns it into a NaN (0003).
  */
 export function rampTo(
   target: AudioParam,
@@ -47,7 +47,7 @@ export const SAME_GESTURE_GAP_SECS = 0.05;
  * gap: a 5ms gap ramps over 5ms, because a cadence faster than `PARAM_RAMP_SECS` is the middle of
  * a gesture, and the immediate ramp there would put the staircase back. A move that stands alone
  * (the first of a gesture, a reset, a lane handing a parameter back) keeps the immediate ramp, and
- * so do two moves stamped at one instant, which have no gap to ramp over.
+ * so do two moves stamped at one instant, which have no gap to ramp over (0003).
  */
 function joinMoves(target: AudioParam): (value: number, when: number) => void {
   let previous: number | null = null;

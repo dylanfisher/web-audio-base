@@ -1,6 +1,8 @@
 /**
  * @role The trim effect plugin: one gain stage, the reference entry that proves a rack carries an
  *   effect end to end.
+ * @instead A source's own level → src/audio/params.ts. Trim is an effect a rack holds instances
+ *   of, not the fader every source already has.
  */
 import { bindParam, type ParamBinding } from "@/audio/ramp";
 import { SETTLE_FLOOR_SECS } from "@/lib/settle";

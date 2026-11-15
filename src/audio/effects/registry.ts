@@ -11,6 +11,12 @@ export const EFFECTS = [trimEffect] as const;
 export type EffectId = (typeof EFFECTS)[number]["id"];
 type ParamsOf<T> = T extends Effect<string, infer Params> ? Params[number]["id"] : never;
 export type EffectParamId = ParamsOf<(typeof EFFECTS)[number]>;
+/** The effect parameters whose declaration opted into automation, as a type. */
+type AutomationParamsOf<T> =
+  T extends Effect<string, infer Params>
+    ? Extract<Params[number], { automation: "linear" }>["id"]
+    : never;
+export type EffectAutomationParamId = AutomationParamsOf<(typeof EFFECTS)[number]>;
 
 /**
  * The rules that hold across entries, or that a plugin written by hand could break past its
