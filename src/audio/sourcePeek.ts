@@ -32,3 +32,13 @@ export const emptySourcePeek = (): SourcePeek => ({
   automation: new Map(),
   meters: new Map(),
 });
+
+/**
+ * Zero a read's two numbers in place, for a reader with no voice to fill them: an instrument with
+ * no audio. The maps stay as they are, so a read is still refilled and never emptied: nothing
+ * without a voice ever writes them, and emptying a map allocates.
+ */
+export function clearSourcePeek(out: SourcePeek): void {
+  out.position = 0;
+  out.meter = 0;
+}

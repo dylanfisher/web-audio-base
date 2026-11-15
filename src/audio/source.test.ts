@@ -113,8 +113,10 @@ describe("pausing and seeking", () => {
     const { voice, sources, stops } = sourceHarness();
     voice.seek(2);
     voice.play();
-    voice.pause();
+    // No stop is reported for a play that never sounded, so the return is the only word of it.
+    expect(voice.pause()).toBe(2);
     expect(stops).toEqual([]);
+    expect(voice.pause()).toBeNull();
     voice.play();
     expect(required(sources, 1).started[0]?.[1]).toBe(2);
   });

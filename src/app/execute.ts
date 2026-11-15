@@ -4,7 +4,9 @@
  * @instead Guarding the shape of what arrived → src/app/wire.ts. Wiring the pieces together →
  *   src/app/facade.ts.
  */
+import { finite } from "@/lib/guards";
 import { clamp } from "@/lib/range";
+import { isBlobSource } from "@/lib/source";
 import {
   activateSource,
   addSource,
@@ -17,6 +19,7 @@ import {
 } from "@/state/store";
 
 import type { Command } from "./commands";
+import { audio, refuseUnloaded } from "./refusals";
 import type { Runtime } from "./runtime";
 import { assertDurableEdit, isDurableEdit } from "./wire";
 
@@ -40,6 +43,8 @@ function createSource(cmd: Extract<Command, { t: "source.add" }>, rt: Runtime): 
     rt.bus.emit({ t: "error", detail: `source.add: source already exists: ${cmd.source}` });
     return;
   }
+  // The graph first: a voice that will not build leaves the session and the log untouched.
+  rt.engine?.addSource(cmd.source);
   addSource(rt.store, cmd.source, cmd.name);
   rt.bus.emit({ t: "source.added", source: cmd.source, name: cmd.name });
   if (rt.store.getState().activeSource === cmd.source) {
@@ -50,12 +55,64 @@ function createSource(cmd: Extract<Command, { t: "source.add" }>, rt: Runtime): 
 /** A source leaving, the last one included: a session may hold none (0008). */
 function dropSource(cmd: Extract<Command, { t: "source.remove" }>, rt: Runtime): void {
   const before = rt.store.getState().activeSource;
+  // The voice goes first, so a source that was sounding reports its stop while it is still held.
+  rt.engine?.removeSource(cmd.source);
   removeSource(rt.store, cmd.source);
   rt.bus.emit({ t: "source.removed", source: cmd.source });
   const active = rt.store.getState().activeSource;
   if (active !== null && active !== before) rt.bus.emit({ t: "source.activated", source: active });
 }
 
+/**
+ * What the source plays. A generated tone is rendered on the spot; a blob needs storage to read
+ * it from, which this build does not have yet, so it is refused on the log. The load halts the
+ * source, and the session records what the graph made, not what was asked for.
+ */
+function load(cmd: Extract<Command, { t: "source.load" }>, rt: Runtime): void {
+  const engine = audio(rt, cmd.t);
+  if (engine === null) return;
+  if (isBlobSource(cmd.ref)) {
+    rt.bus.emit({ t: "error", detail: "no persistence: source.load cannot retrieve a blob" });
+    return;
+  }
+  const duration = engine.load(cmd.source, cmd.ref);
+  patchSource(rt.store, cmd.source, { source: cmd.ref, duration });
+  rt.bus.emit({ t: "source.loaded", source: cmd.source, duration });
+}
+
+function play(cmd: Extract<Command, { t: "source.play" }>, rt: Runtime): void {
+  const engine = audio(rt, cmd.t);
+  if (engine === null) return;
+  if (refuseUnloaded(rt, cmd.source)) return;
+  engine.play(cmd.source);
+}
+
+function togglePlay(cmd: Extract<Command, { t: "source.play.toggle" }>, rt: Runtime): void {
+  const engine = audio(rt, cmd.t);
+  if (engine === null) return;
+  // Pauses rather than stops: a gesture pressed twice has to leave the source where it was.
+  if (engine.planned(cmd.source)) {
+    engine.pause(cmd.source);
+    return;
+  }
+  if (refuseUnloaded(rt, cmd.source)) return;
+  engine.play(cmd.source);
+}
+
+/**
+ * The playhead moved by hand. The same gesture stopped and playing: a stopped source records
+ * where its next play begins, and a playing one restarts from there with no stop between (0006).
+ */
+function seek(cmd: Extract<Command, { t: "source.seek" }>, rt: Runtime): void {
+  finite(cmd.position, "source.seek position");
+  const engine = audio(rt, cmd.t);
+  if (engine === null) return;
+  if (refuseUnloaded(rt, cmd.source)) return;
+  engine.seek(cmd.source, cmd.position);
+}
+
+// The one dispatch table: one case per command, so splitting it would create a second.
+// oxlint-disable-next-line max-lines-per-function
 export function execute(cmd: Command, rt: Runtime): void {
   // Commands arrive as parsed JSON from outside the type system, so these checks are the guard,
   // not a second one. Malformed input throws. The shape first, then the door: a command for a
@@ -91,12 +148,40 @@ export function execute(cmd: Command, rt: Runtime): void {
       return;
     // No refusal for an unloaded source and no stop: a source may be muted before it is fed.
     case "source.mute":
+      // Written whether or not a host is attached: the session carries it either way.
+      rt.engine?.setMuted(cmd.source, cmd.muted);
       patchSource(rt.store, cmd.source, { muted: cmd.muted });
       rt.bus.emit({ t: "source.mute.changed", source: cmd.source, muted: cmd.muted });
       return;
     case "source.rename":
       renameSource(rt.store, cmd.source, cmd.name);
       rt.bus.emit({ t: "source.renamed", source: cmd.source, name: cmd.name });
+      return;
+    case "source.load":
+      load(cmd, rt);
+      return;
+    case "source.play":
+      play(cmd, rt);
+      return;
+    case "source.play.toggle":
+      togglePlay(cmd, rt);
+      return;
+    // Pausing a source that is not playing changes nothing, and pausing a held one leaves it
+    // where it is: a pause never moves a playhead.
+    case "source.pause":
+      audio(rt, cmd.t)?.pause(cmd.source);
+      return;
+    // Silent on a stopped source by design: the graph reports a stop only for something that
+    // sounded. It still forgets a held playhead, which probe() shows and the log does not.
+    case "source.stop":
+      audio(rt, cmd.t)?.stop(cmd.source);
+      return;
+    case "source.seek":
+      seek(cmd, rt);
+      return;
+    case "session.rewind":
+      rt.rewind();
+      rt.bus.emit({ t: "session.rewound" });
       return;
     default: {
       // A command the union holds and this switch does not is a compile error here; one off the

@@ -30,6 +30,12 @@ a test, a macro and a repro.
   per-frame read, which refills one scratch object and never clears or reallocates it.
 - **A counter that can go unanswered is `number | null`**, never a zero that reads as measured
   (`heapMb` outside Chromium, `audioLoad` where the browser cannot say).
+- **The transport commands, as built:**
+  - `session.rewind` moves where `probe().at` is measured from and never the clock, which every
+    envelope is stamped against.
+  - `source.play` on a playing source restarts it from 0.
+  - `source.load` takes a generated tone until 4c wires the blob reader. Until then a blob is
+    refused on the log.
 - **Which commands enter history is declared once** (`COMMAND_HISTORY`, `src/app/wire.ts`),
   checked by the compiler against the union with `satisfies`.
 

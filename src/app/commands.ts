@@ -4,6 +4,7 @@
  * @instead When a command runs → the envelope's `at`, drained by src/app/queue.ts. Whether one
  *   enters history → src/app/wire.ts. What one does → src/app/execute.ts.
  */
+import type { SourceRef } from "@/lib/source";
 import type { SourceId } from "@/state/store";
 
 // No `when`, `delay` or `time` field ever appears in a command: scheduling belongs to the
@@ -19,6 +20,8 @@ export type DurableEditCommand =
   // the order it writes is `sourceList`'s own, so nothing durable is added for it.
   | { t: "source.reorder"; source: SourceId; index: number }
   | { t: "source.activate"; source: SourceId }
+  // What the source plays: a blob already in storage, or a generated tone (src/lib/source.ts).
+  | { t: "source.load"; source: SourceId; ref: SourceRef }
   // Whether the source is heard, said as the state to be in rather than as a toggle: a press and
   // a replayed line say the same thing, and land in the same place.
   | { t: "source.mute"; source: SourceId; muted: boolean }
@@ -26,6 +29,19 @@ export type DurableEditCommand =
 
 export type Command =
   | DurableEditCommand
+  // Transport, not durable shape: a playhead is where a source is reading, so it enters neither
+  // history nor the session. No start is reported here: the graph reports it when sound begins.
+  | { t: "source.play"; source: SourceId }
+  // Pauses a planned source and plays an idle one: pressed twice, it leaves the source where it
+  // found it. Rewinding is `source.stop`.
+  | { t: "source.play.toggle"; source: SourceId }
+  | { t: "source.pause"; source: SourceId }
+  | { t: "source.stop"; source: SourceId }
+  // `position` is seconds into the buffer, clamped by the graph to what is loaded.
+  | { t: "source.seek"; source: SourceId; position: number }
+  // The elapsed run `probe().at` reads, back to nought. The audio clock cannot be rewound and
+  // nothing in the session moves: this moves where the run is measured from.
+  | { t: "session.rewind" }
   // A hand let go. It closes whatever the gesture it ends had open; sent with nothing open it
   // changes nothing, so a replayed file never has to know what was held.
   | { t: "gesture.end" };
