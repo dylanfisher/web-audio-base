@@ -36,8 +36,9 @@ if [ $# -gt 0 ]; then
   exec "${runner[@]}" "$@"
 fi
 
-# The suite's inputs are every file git would track except prose. Same hash as the last passing
-# run means the same result, so the run is skipped. Kept in node_modules/.cache, which a fresh
+# The suite's inputs are every file git would track except prose, and the Node that runs it: a
+# Node upgrade changes no file and can still change a result. Same hash as the last passing run
+# means the same result, so the run is skipped. Kept in node_modules/.cache, which a fresh
 # install clears, rather than tmp/, which belongs to the orchestrator.
 stamp=node_modules/.cache/web-audio-base/test-pass
 # A tracked file deleted in the working tree is still listed, so only files that exist are hashed.
@@ -45,6 +46,7 @@ inputs=$(git ls-files --cached --others --exclude-standard \
   | grep -v '\.md$' \
   | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done \
   | xargs -0 shasum \
+  | { cat; node -v; } \
   | shasum | cut -d' ' -f1)
 
 if [ -z "${TEST_FORCE:-}" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$inputs" ]; then
