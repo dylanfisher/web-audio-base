@@ -12,6 +12,7 @@ import { exportParity } from "./parity.js";
 import { reload } from "./reload.js";
 import { renderLanes } from "./renderLanes.js";
 import { renderMaster } from "./renderMaster.js";
+import { renderReports } from "./renderReports.js";
 import { renderSources } from "./renderSources.js";
 import { renderTone } from "./renderTone.js";
 import { save } from "./save.js";
@@ -44,6 +45,7 @@ const LANES = [
       renderTone,
       renderMaster,
       renderLanes,
+      renderReports,
     ],
   },
   {
