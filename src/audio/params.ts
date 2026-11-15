@@ -64,7 +64,7 @@ export const SOURCE_PARAM_IDS = SOURCE_PARAMS.map(({ id }) => id);
  * `ParamDeclaration<EffectParamId>[]`, which keeps the ids and drops each entry's own literals,
  * so the effect half of the union comes from the plugin tuple itself.
  */
-type SourceAutomationParamId = Extract<
+export type SourceAutomationParamId = Extract<
   (typeof SOURCE_PARAMS)[number],
   { automation: "linear" }
 >["id"];

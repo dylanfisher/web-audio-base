@@ -4,6 +4,7 @@
  * @instead The list of plugins and the rules across them → src/audio/effects/registry.ts.
  */
 import type { ParamBinding } from "@/audio/ramp";
+import { assertDurableText } from "@/lib/guards";
 
 export type ParamSpec = {
   label: string;
@@ -49,6 +50,14 @@ export type ParamDeclaration<Id extends string = string> = ParamSpec & { id: Id 
  * (instance, param) rather than param alone (0003).
  */
 export type EffectInstanceId = string;
+
+/** The one guard on an instance id, shared by the commands and the stored-shape validator. */
+export function assertEffectInstanceId(
+  value: unknown,
+  at: string,
+): asserts value is EffectInstanceId {
+  assertDurableText(value, at);
+}
 
 export type EffectInstance<Param extends string = string> = {
   input: AudioNode;
