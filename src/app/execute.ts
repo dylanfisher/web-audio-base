@@ -228,6 +228,8 @@ export function execute(cmd: Command, rt: Runtime): void | Promise<void> {
       return;
     case "history.group":
       return rt.historyGroup(cmd.commands);
+    case "session.import":
+      return rt.importArchive(cmd.archive);
     case "history.undo":
       return rt.historyUndo();
     case "history.redo":

@@ -72,14 +72,23 @@ export type DurableEditCommand =
   | { t: "effect.bypass"; source: RackId; instance: EffectInstanceId; bypassed: boolean }
   | { t: "effect.remove"; source: RackId; instance: EffectInstanceId }
   // `index` is the slot it lands on, clamped into the rack the way a value is clamped.
-  | { t: "effect.reorder"; source: RackId; instance: EffectInstanceId; index: number };
+  | { t: "effect.reorder"; source: RackId; instance: EffectInstanceId; index: number }
+  // The whole session replaced by a staged archive's, in storage and in the graph at once. It
+  // re-roots history rather than entering it, so it stands alone (0012).
+  | { t: "session.import"; archive: SessionArchiveHandle };
 
 /**
  * The durable commands a `history.group` may hold, which is every one this build has: the
  * commands that are a group under another name, or that re-root history, are durable but stand
  * alone (src/app/wire.ts), because a group inside a group is not one entry.
  */
-export type GroupedEditCommand = DurableEditCommand;
+export type GroupedEditCommand = Exclude<DurableEditCommand, { t: "session.import" }>;
+
+/**
+ * An archive `ingestSession` has parsed, validated and staged, named by an id alone: a command is
+ * JSON, so the bytes stay in the facade and only the name travels (0012).
+ */
+export type SessionArchiveHandle = { archiveId: string };
 
 export type Command =
   | DurableEditCommand

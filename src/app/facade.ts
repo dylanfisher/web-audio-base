@@ -12,6 +12,7 @@ import { clearMasterPeek, emptyMasterPeek, type MasterPeek } from "@/audio/conte
 import { clearSourcePeek, emptySourcePeek, type SourcePeek } from "@/audio/sourcePeek";
 import { LOOKAHEAD_SECS } from "@/audio/transport";
 import { fromIds } from "@/lib/records";
+import { sessionArchiveFile } from "@/lib/sessionArchive";
 import type { BlobId } from "@/lib/source";
 import type { SessionRepository } from "@/state/repository";
 import { sessionSnapshot, type Session } from "@/state/session";
@@ -26,11 +27,11 @@ import {
 } from "@/state/store";
 
 import type { Emit, Engine } from "./audioEngine";
-import { EventBus } from "./bus";
 // The composition root names each piece it joins once: the count is how many pieces there are.
 // oxlint-disable-next-line import/max-dependencies
+import { EventBus } from "./bus";
 import type { Clock } from "./clock";
-import type { Command, Envelope, GroupedEditCommand } from "./commands";
+import type { Command, Envelope, GroupedEditCommand, SessionArchiveHandle } from "./commands";
 import type { Event, EventBody } from "./events";
 import { execute } from "./execute";
 import { gestureOf, groupGesture, SessionHistory, type HistoryState } from "./history";
@@ -73,6 +74,17 @@ export type Instrument = {
    * by. Nothing in the session changes until that load (0011).
    */
   ingest(file: File): Promise<BlobId>;
+  /**
+   * The durable session and exactly the bytes it names, as one archive file called `name`, once
+   * every load in flight has landed (0012).
+   */
+  exportSession(name: string): Promise<File>;
+  /**
+   * Parse and validate an archive and stage it, changing nothing: the handle is what a
+   * `session.import` names. A container, session or set of bytes that is not exactly this
+   * build's is refused here, before any command.
+   */
+  ingestSession(file: File): Promise<SessionArchiveHandle>;
   /**
    * Settles once the stored session has been hydrated. A command sent before then waits for it,
    * so it lands on the restored session rather than under it.
@@ -180,6 +192,11 @@ export function createInstrument(
     repository: options.repository ?? null,
     onTail,
     execute: (cmd) => execute(cmd, runtime),
+    engine,
+    overtake: () => {
+      const token = overtake();
+      return () => token === intent;
+    },
   });
   const { readStored } = persistence;
   /** A later intent: every load in flight and every restore preparing now lands nowhere. */
@@ -317,6 +334,7 @@ export function createInstrument(
     historyUndo: () => step("undo"),
     historyRedo: () => step("redo"),
     historyGroup,
+    importArchive: persistence.importArchive,
     historyEndGesture: history.endGesture,
   };
 
@@ -338,7 +356,8 @@ export function createInstrument(
       return gate.then(after, after);
     }
     if (cmd.t === "history.group") return closeBehind(Promise.resolve(execute(cmd, runtime)));
-    if (!isDurableEdit(cmd)) return execute(cmd, runtime);
+    // An import re-roots history rather than entering it.
+    if (!isDurableEdit(cmd) || cmd.t === "session.import") return execute(cmd, runtime);
     intent++;
     const gesture = gestureOf(cmd);
     // Before the write, because a held checkpoint reads the store when it is spent: a command
@@ -407,6 +426,8 @@ export function createInstrument(
   return {
     ready,
     ingest: persistence.ingest,
+    exportSession: async (name) => sessionArchiveFile(await persistence.snapshot(), name),
+    ingestSession: persistence.ingestSession,
     send: (input) => {
       const raw: unknown = input;
       if (typeof raw !== "object" || raw === null) {
