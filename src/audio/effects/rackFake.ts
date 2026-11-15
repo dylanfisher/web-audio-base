@@ -1,6 +1,7 @@
 /**
- * @role The fake AudioContext an effect graph is built against in a test: one recording node per
- *   factory a plugin calls, its AudioParams, and the readers a case needs to index them.
+ * @role The fake AudioContext an effect graph or a source chain is built against in a test: one
+ *   recording node per factory they call, its AudioParams, a clock a case moves, and the readers
+ *   a case needs to index them.
  * @instead The cases asserted on it live in the tests beside each plugin and the rack. Nothing
  *   here knows what an effect is.
  */
@@ -36,8 +37,19 @@ function fakeParam(): AudioParam & FakeParam {
   return param as unknown as AudioParam & FakeParam;
 }
 
+/** A meter: `window` is what a fetch fills the scratch from, and `fetches` how often it was. */
+type FakeAnalyser = FakeNode & {
+  fftSize: number;
+  fetches: number;
+  window: (at: number) => number;
+};
+
+// One fake graph: every factory a plugin or a chain reaches for is part of the same object, and
+// splitting it would separate a factory from the list it records into.
+// oxlint-disable-next-line max-lines-per-function
 export function fakeContext() {
   const gains: (FakeNode & { gain: AudioParam & FakeParam })[] = [];
+  const analysers: FakeAnalyser[] = [];
 
   const node = (name: string): FakeNode & AudioNode => {
     const connections = new Set<FakeNode>();
@@ -69,20 +81,40 @@ export function fakeContext() {
   };
 
   const context = {
-    // The clock every instance is built on. It never moves here: a case reads what a plugin built.
+    // The clock every instance is built on. `now` below moves it, because the real one is
+    // read-only and a case moves time.
     currentTime: 0,
     createGain: () => {
       const gain = Object.assign(node(`gain-${gains.length}`), { gain: fakeParam() });
       gains.push(gain);
       return gain;
     },
+    createAnalyser: () => {
+      const analyser = Object.assign(node(`analyser-${analysers.length}`), {
+        fftSize: 2048,
+        fetches: 0,
+        window: (_at: number): number => 0,
+        getFloatTimeDomainData: (out: Float32Array) => {
+          analyser.fetches += 1;
+          for (let at = 0; at < out.length; at++) out[at] = analyser.window(at);
+        },
+      });
+      analysers.push(analyser);
+      return analyser;
+    },
+  };
+
+  const now = (at: number): void => {
+    context.currentTime = at;
   };
 
   return {
-    // oxlint-disable-next-line no-unsafe-type-assertion -- the plugins use only the factories above
+    // oxlint-disable-next-line no-unsafe-type-assertion -- the graph uses only the factories above
     context: context as unknown as BaseAudioContext,
     gains,
+    analysers,
     node,
+    now,
   };
 }
 
