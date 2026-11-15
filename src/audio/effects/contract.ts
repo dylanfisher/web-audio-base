@@ -5,7 +5,7 @@
  */
 import type { ParamBinding } from "@/audio/ramp";
 
-type ParamSpec = {
+export type ParamSpec = {
   label: string;
   min: number;
   max: number;
@@ -41,6 +41,14 @@ type ParamSpec = {
 };
 
 export type ParamDeclaration<Id extends string = string> = ParamSpec & { id: Id };
+
+/**
+ * One occurrence of an effect in one rack: an opaque, caller-supplied, durable string, exactly
+ * like a source's id. It is not an index and not a label: a rack holds any number of instances of
+ * the same registry entry, so the effect id cannot be the identity and a value lookup is
+ * (instance, param) rather than param alone (0003).
+ */
+export type EffectInstanceId = string;
 
 export type EffectInstance<Param extends string = string> = {
   input: AudioNode;
