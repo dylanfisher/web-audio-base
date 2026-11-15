@@ -1,0 +1,22 @@
+# What it sounded like, against a golden fingerprint. Rendered offline, so every timing below is
+# arithmetic rather than a race: `./scripts/drive --render 2`, and ./scripts/smoke compares the
+# last line with fixtures/golden/render-smoke.json.
+#
+# Source a is a click train through a trim, whose onsets are exact samples, so a start that moved
+# moves an edge the fingerprint reads.
+{"t":"source.add","source":"a","name":"A"}
+{"t":"source.load","source":"a","ref":{"gen":"click-train","hz":8}}
+{"t":"effect.add","source":"a","id":"t","effect":"trim"}
+{"t":"param.set","source":"a","instance":"t","param":"trim.gain","value":0.5}
+{"t":"source.play","source":"a"}
+{"wait":0.8}
+{"t":"source.stop","source":"a"}
+# Source b is added mid-render, a quieter sine started half a second from the end of the four
+# seconds a generated source holds, so it runs out inside the render and leaves silence behind it.
+{"t":"source.add","source":"b","name":"B"}
+{"t":"source.load","source":"b","ref":{"gen":"sine","hz":440}}
+{"t":"param.set","source":"b","param":"source.gain","value":0.5}
+{"t":"source.seek","source":"b","position":3.5}
+{"t":"source.play","source":"b"}
+{"wait":0.5}
+{"probe":true}

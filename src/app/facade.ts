@@ -15,7 +15,7 @@ import { fromIds } from "@/lib/records";
 import { sessionArchiveFile } from "@/lib/sessionArchive";
 import type { BlobId } from "@/lib/source";
 import type { SessionRepository } from "@/state/repository";
-import { sessionSnapshot, type Session } from "@/state/session";
+import { sessionSnapshot, type Session, type SessionSnapshot } from "@/state/session";
 import {
   createSessionStore,
   replaceSession,
@@ -50,7 +50,7 @@ export { HEAP_READ_INTERVAL_MS };
  * `session.rewind` returns to nought. Not the audio clock: that is `stats().at`, which an
  * envelope's own `at` is stated on.
  */
-type Probe = { at: number } & SessionState;
+export type Probe = { at: number } & SessionState;
 
 /** The live state a checkpoint becomes with no graph: nothing is loaded, so nothing lasts. */
 const silentState = (target: Session): SessionState =>
@@ -79,6 +79,8 @@ export type Instrument = {
    * every load in flight has landed (0012).
    */
   exportSession(name: string): Promise<File>;
+  /** The durable session and exactly the bytes it names, once every load in flight has landed. */
+  snapshot(): Promise<SessionSnapshot>;
   /**
    * Parse and validate an archive and stage it, changing nothing: the handle is what a
    * `session.import` names. A container, session or set of bytes that is not exactly this
@@ -135,6 +137,8 @@ export type InstrumentOptions = {
   wall?: () => number;
   /** Where the session and its blobs are kept. Without one nothing is stored or hydrated. */
   repository?: SessionRepository | null;
+  /** Whether a store write schedules a save; true unless the storage is thrown away (0011). */
+  autosave?: boolean;
 };
 
 /**
@@ -190,6 +194,7 @@ export function createInstrument(
     bus,
     history,
     repository: options.repository ?? null,
+    autosave: options.autosave ?? true,
     onTail,
     execute: (cmd) => execute(cmd, runtime),
     engine,
@@ -427,6 +432,7 @@ export function createInstrument(
     ready,
     ingest: persistence.ingest,
     exportSession: async (name) => sessionArchiveFile(await persistence.snapshot(), name),
+    snapshot: persistence.snapshot,
     ingestSession: persistence.ingestSession,
     send: (input) => {
       const raw: unknown = input;

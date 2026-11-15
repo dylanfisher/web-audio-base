@@ -24,6 +24,16 @@
 // Both are the transport translating a hand-written script into wire envelopes. The instrument
 // never sees `after` or `wait`.
 //
+// With --render the same file becomes a performance rendered offline instead:
+//
+//   ./scripts/drive --render 2 fixtures/render-smoke.jsonl
+//   ./scripts/drive --render 4 --out /tmp/x.wav fixtures/source-smoke.jsonl
+//
+// The clock is then the render's timeline rather than the page's, so both relative forms resolve
+// against a cursor that starts at 0: `wait` advances it, `after` is measured from it, and a bare
+// command is stamped at it. The last line out is {"fingerprint":…}: what it sounded like, as text
+// an agent can diff. Comparing it against a golden is ./scripts/smoke's job (0014).
+//
 // The page: a preview server already on 4173 is reused only when it serves this checkout's build
 // byte for byte; otherwise drive serves dist/ itself on a port of its own and stops it on exit.
 // dist/ is rebuilt only when src/ is newer.
@@ -36,7 +46,7 @@
 //
 // Nothing here may hang. Every run carries a deadline and dies at it naming the stage it was
 // stuck in (--deadline SECS to move it, 0 or --repl to remove it).
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -82,6 +92,8 @@ const expectNoAttach = flag("--expect-no-attach");
 const deadlineOption = option("--deadline");
 const urlOption = option("--url");
 const shotDir = option("--shot");
+const renderOption = option("--render");
+const wavOut = option("--out");
 
 const files = args.filter((a) => !a.startsWith("-"));
 const unknown = args.find((a) => a.startsWith("-"));
@@ -89,6 +101,15 @@ if (unknown) die(`unknown flag: ${unknown}`);
 if (dev && expectNoAttach) die("--expect-no-attach tests the preview build; dev attaches by design");
 if (dev && urlOption !== undefined) die("--dev and --url both name the page; give one");
 if (shotDir !== undefined && expectNoAttach) die("--expect-no-attach boots no instrument to photograph");
+
+// Seconds, with the unit optional: `--render 4` and `--render 4s` are the same request.
+const renderSecs = renderOption === undefined ? undefined : Number(renderOption.replace(/s$/u, ""));
+if (renderOption !== undefined && !(renderSecs > 0)) die(`--render needs a length in seconds: ${renderOption}`);
+if (renderSecs !== undefined && repl) die("--render happens once, at EOF: there is no repl in it");
+if (renderSecs !== undefined && expectNoAttach) die("--expect-no-attach boots no instrument");
+// Only an offline render has a whole buffer to write, and a render draws no page.
+if (wavOut !== undefined && renderSecs === undefined) die("--out needs --render");
+if (shotDir !== undefined && renderSecs !== undefined) die("--shot photographs the live page; --render draws none");
 
 // ---- the deadline: nothing here may hang, so everything here fails by a clock ----
 
@@ -290,13 +311,17 @@ await booted();
 await page.waitForFunction(() => "base" in window, undefined, { timeout: 15_000 });
 during("waiting for the instrument to hydrate");
 await page.evaluate(() => window.base.ready);
-await page.evaluate(() => {
-  window.__baseEmitted = 0;
-  window.base.on((event) => {
-    window.__baseEmitted += 1;
-    window.__baseEmit(event);
+// A render is its own session on its own context and returns its own events in one go, so the
+// live instrument's stream, with a second seq, is not interleaved into it.
+if (renderSecs === undefined) {
+  await page.evaluate(() => {
+    window.__baseEmitted = 0;
+    window.base.on((event) => {
+      window.__baseEmitted += 1;
+      window.__baseEmit(event);
+    });
   });
-});
+}
 
 /** Wait until every scheduled envelope has run and every event it caused has landed here. */
 async function settle(maxAt) {
@@ -433,6 +458,61 @@ async function* inputEntries() {
       throw error;
     }
   }
+}
+
+if (renderSecs !== undefined) {
+  // Offline the clock is the render's timeline, and nothing has happened yet, so "now" is a cursor
+  // this loop keeps rather than a question for the page. A fixture written for the live host means
+  // the same thing here: `wait 1` then a command is a command at 1s.
+  let cursor = 0;
+  const envelopes = [];
+  const probes = [];
+  for await (const entry of inputEntries()) {
+    // A peek is a live read: offline, a render's truth is its fingerprint. Skipped rather than
+    // refused, so one fixture stays drivable and renderable alike.
+    if (entry.kind === "peek") note(`peek skipped offline: ${entry.source}`);
+    else if (entry.kind === "probe") probes.push(cursor);
+    else if (entry.kind === "wait") cursor += entry.secs;
+    else if (entry.kind === "after") envelopes.push({ at: cursor + entry.secs, cmd: entry.cmd });
+    else if (entry.kind === "at") envelopes.push({ at: entry.at, cmd: entry.cmd });
+    else envelopes.push({ at: cursor, cmd: entry.cmd });
+  }
+
+  let result;
+  during(`rendering ${renderSecs}s offline`);
+  try {
+    result = await page.evaluate((spec) => window.base.render(spec), {
+      secs: renderSecs,
+      envelopes,
+      probes,
+      wav: wavOut !== undefined,
+    });
+  } catch (error) {
+    console.error(`drive: render failed: ${error.message}`);
+    await shutdown(1);
+  }
+
+  // The same stream shape as a live run, events in seq order with each probe where it was taken,
+  // then the line only a render prints. A render returns everything at once, so the interleaving
+  // a live run gets for free is rebuilt from each probe's `after`.
+  const emit = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+  let taken = 0;
+  const takeProbesUpTo = (index) => {
+    while (taken < result.probes.length && result.probes[taken].after <= index) {
+      emit({ probe: result.probes[taken++].probe });
+    }
+  };
+  for (const [index, event] of result.events.entries()) {
+    takeProbesUpTo(index);
+    emit(event);
+  }
+  takeProbesUpTo(result.events.length);
+  emit({ fingerprint: result.fingerprint });
+  if (wavOut !== undefined) {
+    writeFileSync(wavOut, Buffer.from(result.wav, "base64"));
+    note(`wrote ${wavOut}`);
+  }
+  await shutdown(0);
 }
 
 let maxAt = -Infinity;

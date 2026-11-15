@@ -32,7 +32,7 @@ import {
   type SessionStore,
 } from "@/state/store";
 
-import type { BlobReader, Emit, Engine, PreparedRestore } from "./audioEngine";
+import type { AudioEngine, BlobReader, Emit, PreparedRestore } from "./audioEngine";
 import { restoreMaster, restoreVoice, silenceRacks, type RackBuilder } from "./rackRebuild";
 
 /**
@@ -88,7 +88,7 @@ export function createAudioEngine(
   store: SessionStore,
   emit: Emit,
   resume: (() => Promise<void>) | null,
-): Engine {
+): AudioEngine {
   const master = createMasterBus(ctx);
   const decodes = createDecodeCache(
     async (bytes: ArrayBuffer) => framed(await ctx.decodeAudioData(bytes)),
@@ -341,5 +341,12 @@ export function createAudioEngine(
     },
     bufferBytes: () => decodes.bytesHeld(),
     prepareRestore: (session, read) => prepare(session, read),
+    armAutomation: () => {
+      for (const held of voices.values()) held.armAutomation();
+      master.effects.armAutomation();
+    },
+    syncReports: async () => {
+      await Promise.all([...voices.values()].map((held) => held.syncReports()));
+    },
   };
 }

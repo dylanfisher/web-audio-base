@@ -7,15 +7,25 @@ import { createRoot } from "react-dom/client";
 
 import { bootInstrument } from "@/app/boot";
 import type { Instrument } from "@/app/facade";
+import { renderOffline, type DrivenResult, type RenderSpec } from "@/app/render";
 import { createLiveContext } from "@/audio/context";
 
 import "./index.css";
+
+/**
+ * What `window.base` is: the live instrument, plus what it cannot do on its own. A render is a
+ * second session on its own context and belongs to no instrument (src/app/render.ts), so it is
+ * attached here rather than on the facade.
+ */
+type Driven = Instrument & {
+  render(spec: RenderSpec): Promise<DrivenResult>;
+};
 
 declare global {
   interface Window {
     /** Set by ./scripts/drive before any module here runs. */
     __BASE_DRIVE__?: boolean;
-    base?: Instrument;
+    base?: Driven;
   }
 }
 
@@ -37,7 +47,17 @@ async function boot(mount: HTMLElement): Promise<void> {
   // stripped, so the hook is inert in production rather than absent from it.
   // The flag's name is the harness's, set from outside the page, so its underscores are fixed.
   // oxlint-disable-next-line no-underscore-dangle
-  if (import.meta.env.DEV || window.__BASE_DRIVE__ === true) window.base = instrument;
+  if (import.meta.env.DEV || window.__BASE_DRIVE__ === true) {
+    window.base = {
+      ...instrument,
+      // Encoded for the wire here and nowhere else: a render produces bytes because an export
+      // saves them, and text is what a binding to a driver carries.
+      render: async (spec) => {
+        const { wav, ...rest } = await renderOffline(spec);
+        return wav === undefined ? rest : { ...rest, wav: wav.toBase64() };
+      },
+    };
+  }
   // Said on the page whether or not the hook attached, so ./scripts/drive can tell a page that
   // booted without attaching from one that never booted at all.
   mount.dataset.instrument = "ready";

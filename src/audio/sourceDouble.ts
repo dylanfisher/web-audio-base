@@ -64,27 +64,41 @@ function sampledBuffer(channels: number, length: number, sampleRate: number): Au
   return buffer as unknown as AudioBuffer;
 }
 
+/** The barrier an offline host posts down a reporter's port, and the processor's answer. */
+type SyncAsked = { t: "sync"; token: number };
+
 /**
  * A reporter node's port: every plan posted to it, in order (`null` for a halt), and `report`,
- * which answers as the processor would.
+ * which answers as the processor would. A sync barrier is held apart from the plans until
+ * `answerSyncs` answers every one asked so far, as the processor would once it had caught up.
  */
 export function fakeReporterPort() {
   let listener: ((event: MessageEvent<unknown>) => void) | null = null;
   const plans: (SourcePlan | null)[] = [];
+  const syncs: number[] = [];
   const port = {
     addEventListener: (_type: string, next: (event: MessageEvent<unknown>) => void) => {
       listener = next;
     },
     removeEventListener: () => {},
     start: () => {},
-    postMessage: (message: SourcePlan | null) => plans.push(message),
+    postMessage: (message: SourcePlan | SyncAsked | null) => {
+      if (message !== null && "t" in message) syncs.push(message.token);
+      else plans.push(message);
+    },
     close: () => {},
   };
-  const report = (message: Reported): void => {
+  const send = (message: Reported | { t: "synced"; token: number }): void => {
     // oxlint-disable-next-line no-unsafe-type-assertion -- the reader reads only `data`
     listener?.({ data: message } as MessageEvent<unknown>);
   };
-  return { port, plans, report };
+  const report = (message: Reported): void => {
+    send(message);
+  };
+  const answerSyncs = (): void => {
+    for (const token of syncs.splice(0)) send({ t: "synced", token });
+  };
+  return { port, plans, report, answerSyncs };
 }
 
 /** The four ends of the limiter a master bus sets once and never moves. */
@@ -124,8 +138,8 @@ export function hostContext(sampleRate = 48_000) {
   class Reporter {
     port;
     constructor() {
-      const { port, plans, report } = fakeReporterPort();
-      reporters.push({ plans, report });
+      const { port, plans, report, answerSyncs } = fakeReporterPort();
+      reporters.push({ plans, report, answerSyncs });
       this.port = port;
     }
     connect(to: unknown): unknown {

@@ -7,13 +7,19 @@
 //              probe() that agrees with the log
 //   - source:  a generated source loads, starts on the audio thread's word, reads hot through the
 //              real graph, and stops by command and by running out
+//   - render:  the same kind of file rendered offline, its timing exact, its sound compared with
+//              a blessed golden fingerprint, and its --out WAV complete and audible (0014)
 //   - the attach contract's negative half: a page without the flag has no window.base
 //   - the deadline: a drive whose input never comes gives up and names where it was
+//
+//   ./scripts/smoke --bless   rewrite the golden from this run, for a difference you meant. Never
+//                             run it to make the gate green: a golden nobody read asserts nothing.
 //
 // The runs are independent, so they go at once. None of them is CPU-bound: they wait on real audio
 // time and on round trips, so side by side all but the longest are free.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,9 +41,20 @@ registerHooks({
 });
 // After the hook, so these load through it: a static import is resolved before any line runs.
 const { GEN_SECS } = await import("../src/lib/waveform.ts");
-const { LOOKAHEAD_SECS } = await import("../src/audio/transport.ts");
+const { LOOKAHEAD_SECS, RENDER_QUANTUM } = await import("../src/audio/transport.ts");
+// The one implementation of the tolerances: the page computes a fingerprint with it and this
+// compares one with it.
+const { compareFingerprints } = await import("../src/lib/fingerprint.ts");
+const { WAV_BYTES_PER_SAMPLE, WAV_HEADER_BYTES } = await import("../src/lib/wav.ts");
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const bless = process.argv.includes("--bless");
+/** How long the render fixture is: its commands take 1.3s, and the rest is the silence after. */
+const RENDER_SECS = 2;
+const GOLDEN = join(ROOT, "fixtures/golden/render-smoke.json");
+const exportDir = mkdtempSync(join(tmpdir(), "web-audio-base-smoke-"));
+const exportPath = join(exportDir, "render-smoke.wav");
+process.on("exit", () => rmSync(exportDir, { force: true, recursive: true }));
 
 /**
  * `evidence` is everything the failing assertion had, printed whole: one run costs a build and a
@@ -101,9 +118,10 @@ const built = spawnSync(join(ROOT, "node_modules/.bin/vite"), ["build", "--logLe
 });
 if (built.status !== 0) fail(`the preview build failed\n${built.stdout}${built.stderr}`);
 
-const [paramRun, sourceRun, negative, stalled] = await Promise.all([
+const [paramRun, sourceRun, renderRun, negative, stalled] = await Promise.all([
   drive("fixtures/param-smoke.jsonl"),
   drive("fixtures/source-smoke.jsonl"),
+  drive("--render", String(RENDER_SECS), "--out", exportPath, "fixtures/render-smoke.jsonl"),
   drive("--expect-no-attach"),
   stalledDrive(),
 ]);
@@ -115,7 +133,9 @@ const runFixture = (fixture, run) => {
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
-  const events = lines.filter((line) => !("probe" in line) && !("peek" in line));
+  const events = lines.filter(
+    (line) => !("probe" in line) && !("peek" in line) && !("fingerprint" in line),
+  );
   // Gapless seq from 0. Drive queues on this side, so a hole can only be the emitter's.
   events.forEach((e, i) => {
     if (e.seq !== i) fail(`${fixture}: seq gap, expected ${i}, saw ${e.seq}`);
@@ -127,6 +147,7 @@ const runFixture = (fixture, run) => {
     events,
     probes: lines.filter((line) => "probe" in line).map((line) => line.probe),
     peeks: lines.filter((line) => "peek" in line).map((line) => line.peek),
+    fingerprint: lines.findLast((line) => "fingerprint" in line)?.fingerprint,
   };
 };
 
@@ -192,6 +213,106 @@ report(
   `${sound.events.length} events from two sources: loaded ${loaded.duration}s, started on the ` +
     `audio clock, read hot (meter ${peek.meter.toFixed(2)}), stopped by command and by ending`,
 );
+
+// ---- render: what it sounded like, against a golden ----
+
+const render = runFixture("fixtures/render-smoke.jsonl", renderRun);
+const print = render.fingerprint ?? fail("the render printed no fingerprint");
+const rendered = (t, source) => render.events.filter((e) => e.t === t && e.source === source);
+/** Where a render stops for a command due at `at`: the quantum boundary at or after it. */
+const boundary = (at) =>
+  (Math.ceil((at * print.sampleRate) / RENDER_QUANTUM) * RENDER_QUANTUM) / print.sampleRate;
+
+// Offline the clock is arithmetic, not a race, so a start is exact where a live one is a range.
+const [startedA] = rendered("source.started", "a");
+if (startedA?.at !== LOOKAHEAD_SECS) fail("the render did not start a one lookahead in", startedA);
+const [startedB] = rendered("source.started", "b");
+const expectedB = boundary(0.8) + LOOKAHEAD_SECS;
+if (startedB?.at !== expectedB || startedB.offset !== 3.5) {
+  fail(`source b did not start at ${expectedB} from 3.5`, startedB);
+}
+if (!rendered("source.stopped", "a").some((e) => e.reason === "command")) {
+  fail("source a: the scheduled stop did not report", rendered("source.stopped", "a"));
+}
+if (!rendered("source.stopped", "b").some((e) => e.reason === "ended")) {
+  fail("source b did not run out inside the render", rendered("source.stopped", "b"));
+}
+
+// Asserted whatever the golden says, because a golden is only as good as what was blessed: these
+// are the facts the fixture is built to produce, and a bless that lost one is a bug.
+if (print.frames !== print.sampleRate * RENDER_SECS) {
+  fail(`the render is ${print.frames} frames, not ${RENDER_SECS}s of them`, print);
+}
+if (!(print.clicks > 0)) fail("the render has no click onsets: source a never sounded", print);
+if (print.peakDb[0] !== print.peakDb[1]) fail("a centered mono source landed off center", print);
+// Every caller names a whole number of windows, so rounding only takes off the float error.
+const windowOf = (secs) => Math.round(secs / 0.1);
+// Eight clicks a second against ten windows: most windows of the train hold a click, never all.
+const clickWindows = print.rmsDb.slice(0, windowOf(0.8)).filter((db) => db > -80).length;
+if (clickWindows < 5) fail(`only ${clickWindows} of the click train's windows sound`, print.rmsDb);
+// Source b sounds from 0.85s for half a second, and nothing sounds after it.
+if (!print.rmsDb.slice(windowOf(0.9), windowOf(1.3)).every((db) => db > -40)) {
+  fail("source b's sine is not audible where it plays", print.rmsDb);
+}
+if (!print.rmsDb.slice(windowOf(1.4)).every((db) => db === -120)) {
+  fail("the render is not silent once both sources are done", print.rmsDb);
+}
+const renderProbe = render.probes.at(-1) ?? fail("the render printed no final probe");
+if (
+  renderProbe.sources.a.effects[0]?.params["trim.gain"] !== 0.5 ||
+  renderProbe.sources.b.params["source.gain"] !== 0.5
+) {
+  fail("the render's probe does not hold the values it was sent", renderProbe);
+}
+
+if (bless) {
+  // Written plainly, then handed to the formatter that owns every other file: oxfmt fills each
+  // array onto one line, which makes a fingerprint readable in a diff, and a golden formatted any
+  // other way would fail the format step.
+  writeFileSync(GOLDEN, `${JSON.stringify(print, null, 2)}\n`);
+  const formatted = spawnSync(join(ROOT, "node_modules/.bin/oxfmt"), [GOLDEN], { encoding: "utf8" });
+  if (formatted.status !== 0) fail(`could not format the golden\n${formatted.stderr}`);
+  console.error(`smoke: blessed ${GOLDEN}; read the diff before committing it`);
+} else {
+  if (!existsSync(GOLDEN)) fail(`${GOLDEN} is missing: bless one with ./scripts/smoke --bless`);
+  const differences = compareFingerprints(JSON.parse(readFileSync(GOLDEN, "utf8")), print);
+  if (differences.length > 0) {
+    fail(
+      `the render no longer sounds like fixtures/golden/render-smoke.json:\n  ` +
+        `${differences.join("\n  ")}\n` +
+        "  If the change was meant, reread the diff and rerun with ./scripts/smoke --bless.",
+    );
+  }
+}
+// The golden half of the claim is made in the branch that made it: a blessed run compared nothing.
+report(
+  `${RENDER_SECS}s rendered offline: both starts exact to the sample, a stop by command and one ` +
+    `by ending, ${bless ? "fingerprint blessed, not compared" : "fingerprint matches the golden"}`,
+);
+
+// The fingerprint covers the render; this keeps drive's --out plumbing honest, on the same run.
+const exported = readFileSync(exportPath);
+const view = new DataView(exported.buffer, exported.byteOffset, exported.byteLength);
+const channels = view.getUint16(22, true);
+const dataBytes = view.getUint32(40, true);
+const samples = dataBytes / WAV_BYTES_PER_SAMPLE;
+const audible = Array.from({ length: samples }, (_, index) =>
+  view.getInt16(WAV_HEADER_BYTES + index * WAV_BYTES_PER_SAMPLE, true),
+).some((sample) => sample !== 0);
+if (
+  exported.subarray(0, 4).toString("ascii") !== "RIFF" ||
+  exported.subarray(8, 12).toString("ascii") !== "WAVE" ||
+  exported.subarray(36, 40).toString("ascii") !== "data" ||
+  view.getUint32(4, true) !== exported.length - 8 ||
+  channels !== print.peakDb.length ||
+  view.getUint32(24, true) !== print.sampleRate ||
+  dataBytes !== exported.length - WAV_HEADER_BYTES ||
+  samples !== print.frames * channels ||
+  !audible
+) {
+  fail("drive --out did not write a complete, audible PCM WAV of the render");
+}
+report("drive --out wrote a complete, audible PCM WAV of the render");
 
 // ---- the attach contract and the deadline ----
 
