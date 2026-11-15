@@ -4,24 +4,35 @@
  * @instead Guarding the shape of what arrived → src/app/wire.ts. Wiring the pieces together →
  *   src/app/facade.ts.
  */
+import { PARAMS } from "@/audio/params";
 import { finite } from "@/lib/guards";
-import { clamp } from "@/lib/range";
+import { clamp, snapToStep } from "@/lib/range";
 import { isBlobSource } from "@/lib/source";
 import {
   activateSource,
   addSource,
+  patchRack,
   patchSource,
   removeSource,
   renameSource,
   reorderSource,
   sourceIdsOf,
+  type RackId,
   type SourceId,
 } from "@/state/store";
 
 import type { Command } from "./commands";
+import {
+  addEffect,
+  bypassEffect,
+  patchInstance,
+  removeEffect,
+  reorderEffect,
+  targetOf,
+} from "./effects";
 import { audio, refuseUnloaded } from "./refusals";
 import type { Runtime } from "./runtime";
-import { assertDurableEdit, isDurableEdit } from "./wire";
+import { assertDurableEdit, isDurableEdit, isRackAddressed } from "./wire";
 
 /**
  * The source a command names, proved to be held. There is no registry of source ids, so the
@@ -111,6 +122,43 @@ function seek(cmd: Extract<Command, { t: "source.seek" }>, rt: Runtime): void {
   engine.seek(cmd.source, cmd.position);
 }
 
+/**
+ * One value moved. Out of range clamps rather than refuses, the way a plugin host treats an
+ * automation value, and the event carries the value applied. The session takes it whether or
+ * not a graph is attached, so a command file can set up a mix under Node.
+ */
+function setParam(cmd: Extract<Command, { t: "param.set" }>, rt: Runtime): void {
+  const target = targetOf(cmd, rt);
+  if (target === null) return;
+  const spec = PARAMS[target.param];
+  const value =
+    spec.step === undefined
+      ? clamp(cmd.value, spec.min, spec.max)
+      : snapToStep(cmd.value, spec.min, spec.max, spec.step);
+  if (target.instance === null) {
+    const { source, owner, param } = target;
+    patchSource(rt.store, source, { params: { ...owner.params, [param]: value } });
+  } else {
+    const { instance, param } = target;
+    patchRack(
+      rt.store,
+      cmd.source,
+      patchInstance(target.held.effects, instance, (entry) => ({
+        ...entry,
+        params: { ...entry.params, [param]: value },
+      })),
+    );
+  }
+  rt.engine?.setParam(cmd.source, target.instance, target.param, value);
+  rt.bus.emit({
+    t: "param.changed",
+    source: cmd.source,
+    ...(target.instance === null ? {} : { instance: target.instance }),
+    param: target.param,
+    value,
+  });
+}
+
 // The one dispatch table: one case per command, so splitting it would create a second.
 // oxlint-disable-next-line max-lines-per-function
 export function execute(cmd: Command, rt: Runtime): void {
@@ -119,12 +167,23 @@ export function execute(cmd: Command, rt: Runtime): void {
   // source the session does not hold is malformed input too, except the one whose purpose is to
   // name a source that is not there yet.
   if (isDurableEdit(cmd)) assertDurableEdit(cmd);
-  if ("source" in cmd && cmd.t !== "source.add") assertHeld(rt, cmd.source);
+  // Null is the master's rack address, which is no source and is never in the list. A command
+  // that is not a rack's names a source, so null there names nothing, which is refused on the log
+  // before any question about a host is asked, so it reads the same with a graph or without.
+  if ("source" in cmd && cmd.t !== "source.add") {
+    const named: RackId = cmd.source;
+    if (named !== null) assertHeld(rt, named);
+    else if (!isRackAddressed(cmd.t)) {
+      rt.bus.emit({ t: "error", detail: `${cmd.t}: the master rack is not a source` });
+      return;
+    }
+  }
 
   switch (cmd.t) {
-    // Sent with nothing open it changes nothing, so a replayed file never has to know what was
-    // held.
+    // The graph's side of a hand letting go: a plugin that declared a `rebuild` parameter has been
+    // holding this drag's moves, and pays for the last of them now (0003).
     case "gesture.end":
+      rt.engine?.endGesture();
       return;
     case "source.add":
       createSource(cmd, rt);
@@ -178,6 +237,25 @@ export function execute(cmd: Command, rt: Runtime): void {
       return;
     case "source.seek":
       seek(cmd, rt);
+      return;
+    case "param.set":
+      setParam(cmd, rt);
+      return;
+    case "effect.add":
+      addEffect(cmd, rt);
+      return;
+    case "effect.bypass":
+      bypassEffect(cmd, rt);
+      return;
+    case "effect.remove":
+      removeEffect(cmd, rt);
+      return;
+    case "effect.reorder":
+      reorderEffect(cmd, rt);
+      return;
+    // Optional like every other graph effect: with no host, nothing is ringing.
+    case "session.silence":
+      rt.engine?.silence();
       return;
     case "session.rewind":
       rt.rewind();

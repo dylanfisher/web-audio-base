@@ -4,8 +4,11 @@
  * @instead When a command runs → the envelope's `at`, drained by src/app/queue.ts. Whether one
  *   enters history → src/app/wire.ts. What one does → src/app/execute.ts.
  */
+import type { EffectInstanceId } from "@/audio/effects/contract";
+import type { EffectId } from "@/audio/effects/registry";
+import type { ParamId } from "@/audio/params";
 import type { SourceRef } from "@/lib/source";
-import type { SourceId } from "@/state/store";
+import type { RackId, SourceId } from "@/state/store";
 
 // No `when`, `delay` or `time` field ever appears in a command: scheduling belongs to the
 // envelope.
@@ -25,7 +28,21 @@ export type DurableEditCommand =
   // Whether the source is heard, said as the state to be in rather than as a toggle: a press and
   // a replayed line say the same thing, and land in the same place.
   | { t: "source.mute"; source: SourceId; muted: boolean }
-  | { t: "source.rename"; source: SourceId; name: string };
+  | { t: "source.rename"; source: SourceId; name: string }
+  // A value lookup is (instance, param): `instance` is absent for a source's own parameter and
+  // names the rack entry for an effect's, because a rack may hold two trims (0003). `source` is a
+  // rack address, null for the master, which holds no parameter of its own, so a null address
+  // with no instance is refused on the log.
+  | { t: "param.set"; source: RackId; instance?: EffectInstanceId; param: ParamId; value: number }
+  // Adding names the instance id it creates, so a file can add two trims and then address each
+  // by the id it wrote (0003, 0008).
+  | { t: "effect.add"; source: RackId; id: EffectInstanceId; effect: EffectId }
+  // The other rack operations name an instance, never an index: an index is a fact about the
+  // rack when the command was written, and an id keeps meaning the same thing.
+  | { t: "effect.bypass"; source: RackId; instance: EffectInstanceId; bypassed: boolean }
+  | { t: "effect.remove"; source: RackId; instance: EffectInstanceId }
+  // `index` is the slot it lands on, clamped into the rack the way a value is clamped.
+  | { t: "effect.reorder"; source: RackId; instance: EffectInstanceId; index: number };
 
 export type Command =
   | DurableEditCommand
@@ -42,8 +59,12 @@ export type Command =
   // The elapsed run `probe().at` reads, back to nought. The audio clock cannot be rewound and
   // nothing in the session moves: this moves where the run is measured from.
   | { t: "session.rewind" }
-  // A hand let go. It closes whatever the gesture it ends had open; sent with nothing open it
-  // changes nothing, so a replayed file never has to know what was held.
+  // Every rack given fresh nodes, so the tails they were still ringing with are gone. Nothing
+  // durable moves and no playhead: there is no parameter that means "forget what you hold".
+  | { t: "session.silence" }
+  // A hand let go. It closes whatever the gesture it ends had open (a rebuild a plugin owes,
+  // 0003); sent with nothing open it changes nothing, so a replayed file never has to know what
+  // was held.
   | { t: "gesture.end" };
 
 /**

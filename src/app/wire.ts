@@ -3,9 +3,12 @@
  *   declaration of which commands enter history. Pure: they read no store, bus or engine.
  * @instead What a command does once it is trusted → src/app/execute.ts.
  */
-import { assertDurableText, flag, isRecord } from "@/lib/guards";
+import { assertEffectInstanceId } from "@/audio/effects/contract";
+import { isEffectId } from "@/audio/effects/registry";
+import { PARAMS } from "@/audio/params";
+import { assertDurableText, finite, flag, isRecord } from "@/lib/guards";
 import { assertSourceRef } from "@/lib/source";
-import { assertSourceId } from "@/state/store";
+import { assertRackId, assertSourceId } from "@/state/store";
 
 import type { Command, DurableEditCommand } from "./commands";
 
@@ -25,12 +28,18 @@ const COMMAND_HISTORY = {
   "source.load": "durable",
   "source.mute": "durable",
   "source.rename": "durable",
+  "param.set": "durable",
+  "effect.add": "durable",
+  "effect.bypass": "durable",
+  "effect.remove": "durable",
+  "effect.reorder": "durable",
   "source.play": "none",
   "source.play.toggle": "none",
   "source.pause": "none",
   "source.stop": "none",
   "source.seek": "none",
   "session.rewind": "none",
+  "session.silence": "none",
   "gesture.end": "none",
 } as const satisfies { [T in Command["t"]]: HistoryClass<T> };
 
@@ -47,6 +56,31 @@ export const isDurableEdit = (command: Command): command is DurableEditCommand =
   historyClassOf(command.t) === "durable";
 
 /**
+ * Which durable commands take a rack address rather than a source's id, read off the union
+ * itself: a command whose `source` admits null is one the master may be named on.
+ */
+type RackAddressed = {
+  [T in DurableEditCommand["t"]]: null extends Extract<DurableEditCommand, { t: T }>["source"]
+    ? T
+    : never;
+}[DurableEditCommand["t"]];
+
+/**
+ * And the list itself, checked against that type both ways: `satisfies` refuses a name that is
+ * not rack-addressed, and the total record refuses one that is and was left out.
+ */
+const RACK_ADDRESSED = {
+  "param.set": true,
+  "effect.add": true,
+  "effect.bypass": true,
+  "effect.remove": true,
+  "effect.reorder": true,
+} as const satisfies Record<RackAddressed, true>;
+
+/** Whether a command may name the master: the one question the door asks of a null address. */
+export const isRackAddressed = (t: Command["t"]): boolean => Object.hasOwn(RACK_ADDRESSED, t);
+
+/**
  * The landing index of a reorder. A place in a list is a whole number of slots; how far off the
  * end it may be is the reducer's to clamp, the way a parameter is clamped into its range.
  */
@@ -60,6 +94,9 @@ function assertListIndex(value: unknown, what: string): void {
  * held to the same shape. A shape check only: whether the session holds the source it names is
  * the reducer's question.
  */
+// One flat branch per durable command: the length tracks how many commands there are, and every
+// branch is a shape check with no state.
+// oxlint-disable-next-line max-lines-per-function
 export function assertDurableEdit(command: unknown): asserts command is DurableEditCommand {
   if (!isRecord(command) || historyClassOf(command.t) !== "durable") {
     throw new TypeError(
@@ -67,7 +104,12 @@ export function assertDurableEdit(command: unknown): asserts command is DurableE
     );
   }
   const raw = command;
-  assertSourceId(raw.source, `${String(raw.t)} source`);
+  // A rack-addressed command may name the master, which is no source and so no source id.
+  if (typeof raw.t === "string" && Object.hasOwn(RACK_ADDRESSED, raw.t)) {
+    assertRackId(raw.source, `${raw.t} source`);
+  } else {
+    assertSourceId(raw.source, `${String(raw.t)} source`);
+  }
   switch (raw.t) {
     case "source.add":
     case "source.rename":
@@ -78,6 +120,30 @@ export function assertDurableEdit(command: unknown): asserts command is DurableE
       return;
     case "source.mute":
       flag(raw.muted, "source.mute muted");
+      return;
+    case "param.set":
+      if (typeof raw.param !== "string" || !Object.hasOwn(PARAMS, raw.param)) {
+        throw new TypeError(`unknown param: ${String(raw.param)}`);
+      }
+      if (raw.instance !== undefined) assertEffectInstanceId(raw.instance, "param.set instance");
+      // clamp() downstream is Math.min and Math.max, which pass NaN straight through to the store
+      // and the log, where it serializes to null.
+      finite(raw.value, "param value");
+      return;
+    case "effect.add":
+      if (!isEffectId(raw.effect)) throw new TypeError(`unknown effect: ${String(raw.effect)}`);
+      assertEffectInstanceId(raw.id, "effect.add id");
+      return;
+    case "effect.remove":
+      assertEffectInstanceId(raw.instance, "effect.remove instance");
+      return;
+    case "effect.bypass":
+      assertEffectInstanceId(raw.instance, "effect.bypass instance");
+      flag(raw.bypassed, "effect.bypass bypassed");
+      return;
+    case "effect.reorder":
+      assertEffectInstanceId(raw.instance, "effect.reorder instance");
+      assertListIndex(raw.index, "effect");
       return;
     // Last case, so no `return`: oxlint's no-useless-return rejects one here.
     case "source.reorder":

@@ -5,6 +5,9 @@
  *   src/app/engineDouble.ts.
  */
 import type { MasterPeek } from "@/audio/context";
+import type { EffectInstanceId } from "@/audio/effects/contract";
+import type { EffectId } from "@/audio/effects/registry";
+import type { EffectParamValues, ParamId } from "@/audio/params";
 import type { SourcePeek } from "@/audio/sourcePeek";
 import type { BlobId, GenSource } from "@/lib/source";
 import type { RackId, SourceId } from "@/state/store";
@@ -47,6 +50,29 @@ export type Engine = {
   planned(source: SourceId): boolean;
   /** Whether a source is heard: a gain of its own after the meter's tap, never a stop (0004). */
   setMuted(source: SourceId, muted: boolean): void;
+  // Every rack call takes a rack address, null for the master, which is built inside the master
+  // bus and reached the way a voice is (0004).
+  /** A move, made now. A source's own parameter names no instance; the master has none. */
+  setParam(source: RackId, instance: EffectInstanceId | null, param: ParamId, value: number): void;
+  /** Build an instance onto the end of a rack, at `values`; answers the slot it landed in. */
+  addEffect(
+    source: RackId,
+    instance: EffectInstanceId,
+    effect: EffectId,
+    values: EffectParamValues,
+  ): number;
+  /** Rewire a held instance out of, or back into, its rack's signal path (0003). */
+  setEffectBypass(source: RackId, instance: EffectInstanceId, bypassed: boolean): void;
+  removeEffect(source: RackId, instance: EffectInstanceId): void;
+  /** Rewire a rack into `order`, which must be its own instances rearranged. */
+  reorderEffects(source: RackId, order: readonly EffectInstanceId[]): void;
+  /** The hand let go: every rebuild a plugin was holding back is paid for now, once (0003). */
+  endGesture(): void;
+  /**
+   * Every rack this host holds, the sources' and the master's, emptied and built again from the
+   * entries the session holds, so whatever the nodes were ringing with goes with them.
+   */
+  silence(): void;
   /**
    * The per-frame read, written into `out`, never allocating. Null is the master rack, whose
    * read is its instances' meters and lanes and no transport's.
