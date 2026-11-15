@@ -132,32 +132,32 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
 
 ## Phase 5 — render, export and the harness
 
-- [ ] **5a** — `scripts/drive` (`window.base`, `__BASE_DRIVE__`; `{"peek": source | null}`;
+- [x] **5a** (`79b3100`) — `scripts/drive` (`window.base`, `__BASE_DRIVE__`; `{"peek": source | null}`;
       page-only `--shot`), `scripts/smoke` Node half (no-attach, stalled deadline, a param fixture,
       a source load/play/stop/ended fixture), wired into `./scripts/check` as a `drive` step skipped
       when `CI` is set. The `.oxlintrc.json` override for `scripts/smoke.d/**` returns. **Record
       0013**: the harness is a pipe with a deadline, and assertions live in smoke (mulch 0010, 0012,
       0036, 0376, 0380).
-- [ ] **5b** — `app/render` (RenderSpec, 48 kHz stereo, suspend/pump/resume on quantum
+- [x] **5b** (`f7bee9f`) — `app/render` (RenderSpec, 48 kHz stereo, suspend/pump/resume on quantum
       boundaries, serial decode, release through `source.remove`, no PNG), `render` on
       `window.base`, `drive --render`, a render-smoke fixture with a blessed golden. Tests: render.
       **Record 0014**: offline render is the same instrument on its own context, and it is checked
       by fingerprint, never by hash (mulch 0013, 0068, 0071, 0099, 0112's `fromSecs`).
-- [ ] **5c** — `scripts/smoke.d` infrastructure (harness, page, audioDevice, browser with lanes
+- [x] **5c** (`c056587`) — `scripts/smoke.d` infrastructure (harness, page, audioDevice, browser with lanes
       and a facade-only prelude: no file input), then `parity` (every 16-bit sample of the WAV
       against the rendered samples). 0013 and 0014 govern.
-- [ ] **5d** — `app/exportAudio` (settle bound from the audio tier, a play per loaded source),
+- [x] **5d** (`e72193b`) — `app/exportAudio` (settle bound from the audio tier, a play per loaded source),
       `lib/exportName` without yard fields, `exportAudio` and `exportName` on `window.base`, and the
       `exportAudio` and `exportRelease` scenarios. Tests: exportAudio (trimmed), exportName.
       **Record 0015**: an export is a take of the whole session, warmed up to the settle point, with
       its rate measured (mulch 0077, 0216, 0227, 0239, 0315).
-- [ ] **5e** _parallel with 5f_ — generalized render scenarios: two sources summing into the
+- [x] **5e** (`07f6cae`) _parallel with 5f_ — generalized render scenarios: two sources summing into the
       master (from `renderDecks`), `renderTone`, the master-bus half of `renderMaster`,
       `renderLanes`, `leaks` (source add/remove), `save` and `reload`. 0014 governs.
-- [ ] **5f** _parallel with 5e_ — the encode worker: `workers/wav` encoding through
+- [x] **5f** (`ed724f2`) _parallel with 5e_ — the encode worker: `workers/wav` encoding through
       `app/workerPort`, constructed inline at its call site, used by render and export. New work, not
       a port. **Record 0016**: WAV encoding runs off the main thread (mulch 0354's port shape).
-- [ ] **5g** — `scripts/profile` (trimmed: sources loaded through the facade, churn on sources and
+- [x] **5g** (`6ed3d11`) — `scripts/profile` (trimmed: sources loaded through the facade, churn on sources and
       the trim effect), `profile.d/trend.js`, `.githooks/pre-push` (`BASE_NO_PROFILE`; always exits
       0). Runs alone. **Record 0017**: the gate asserts counts and the profiler measures against its
       own history (mulch 0050, 0051).
@@ -251,3 +251,28 @@ Deferred, not planned: `scripts/measure`, which returns when a clone has a UI bu
   - 5a and 5e: `bootInstrument` takes an `IDBFactory`; each smoke page clears `web-audio-base` or
     uses a fresh profile. `execute` may return a promise: wait on `ready` or an event.
   - `facade.ts` is 499 lines of an 800 cap; add phase 5's surface in its own modules.
+- 2026-11-15: owner checked 4c by hand: an ingested mp3 loads and plays ("that works and plays").
+  `base.ingest` given a path string fails with a bare TypeError inside `isAcceptedAudioFile`;
+  6a gives a non-File argument a plain refusal.
+- 2026-11-15: phase 5 merged; the review passed first time. 5e found and fixed a phase 2 leak:
+  the reporter processor ran forever, so every removed or restore-replaced source left a live
+  AudioWorkletNode. The golden is re-blessed with `./scripts/smoke --bless`, reading its diff
+  before committing. Owner asked for `./scripts/drive`, `smoke` and `profile` in the project's
+  permission allowlist. Check by hand: in `./scripts/dev`, `await base.exportAudio({name:"t",
+  secs:5, backSecs:0, fromStart:true, fadeInSecs:0, fadeOutSecs:0})` gives a WAV that plays,
+  without freezing the page (Firefox has never run the module worker); `./scripts/drive --render
+  2 --out <file>.wav fixtures/render-smoke.jsonl` writes an audible render. For 6a, the review's
+  open findings, none blocking:
+  - The pump's `syncReports()` calls are untested: all four can go and the gate stays green.
+    Add a fixture where a source ends in a quantum that also carries a due `source.play`, and an
+    end-of-render probe of a source that ran out in the last block.
+  - Parity's `delta > epsilon` passes NaN; use `!(delta <= epsilon)`.
+  - 0017 says no heap byte count is asserted, but exportRelease bounds one at 0.25 MB: amend
+    0017 or drop the bound. The leaks scenario counts nodes after `source.remove` only; add an
+    undo.
+  - `renderOffline` leaves its host unreleased and pumps unobserved if the send loop throws.
+  - `source.stopped` is stamped by the main thread; 0006 still says `ended` carries the plan's
+    time. Record it or pass `at` through.
+  - Nits: a "(mulch 0099)" citation in `exportAudio.js`; page.js restates 48000; `scripts/
+    resolveSrc.js` flips to 755 under setup's `chmod +x scripts/*` and dirties the tree; lint
+    warnings in `scripts/` (87, ungated) mostly come from `closures.d/scan.js` and `trend.js`.

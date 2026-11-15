@@ -8,6 +8,9 @@
       "Bash(./scripts/map:*)",
       "Bash(./scripts/arch)",
       "Bash(./scripts/lint)",
+      "Bash(./scripts/drive:*)",
+      "Bash(./scripts/smoke:*)",
+      "Bash(./scripts/profile:*)",
       "Bash(pnpm version:*)"
     ],
     "deny": [
