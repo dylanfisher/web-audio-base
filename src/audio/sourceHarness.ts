@@ -5,8 +5,7 @@
  * @instead The fake context → src/audio/sourceDouble.ts. The cases → src/audio/source.test.ts.
  */
 import { createSourceVoice } from "./source";
-import { fakeBuffer, sourceContext } from "./sourceDouble";
-import type { Reported, SourcePlan } from "./sourceReporter";
+import { fakeBuffer, fakeReporterPort, sourceContext } from "./sourceDouble";
 import type { StopReason } from "./sourceReport";
 
 /** How long the buffer every harness loads is, in seconds. */
@@ -15,26 +14,8 @@ export const HARNESS_SECS = 4;
 /** `loaded` false leaves the voice holding nothing, for the cases about an empty source. */
 export function sourceHarness(loaded = true) {
   const fake = sourceContext();
-  let listener: ((event: MessageEvent<unknown>) => void) | null = null;
-  /** Every plan the transport posted, in order; `null` for a halt. */
-  const plans: (SourcePlan | null)[] = [];
-  const reporter = {
-    port: {
-      addEventListener: (_type: string, next: (event: MessageEvent<unknown>) => void) => {
-        listener = next;
-      },
-      removeEventListener: () => {},
-      start: () => {},
-      postMessage: (message: SourcePlan | null) => plans.push(message),
-      close: () => {},
-    },
-    disconnect: () => {},
-  };
-  /** Answer as the processor would. */
-  const report = (message: Reported): void => {
-    // oxlint-disable-next-line no-unsafe-type-assertion -- the reader reads only `data`
-    listener?.({ data: message } as MessageEvent<unknown>);
-  };
+  const { port, plans, report } = fakeReporterPort();
+  const reporter = { port, disconnect: () => {} };
   /** The processor's `started` for the plan posted last. */
   const start = (): void => {
     const plan = plans.at(-1);

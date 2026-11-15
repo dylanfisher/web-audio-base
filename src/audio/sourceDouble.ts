@@ -1,11 +1,13 @@
 /**
  * @role The transport's fake graph: the rack's fake context with the one factory a voice adds, a
  *   buffer source that records when it was started and stopped, and a buffer that is only a
- *   length. Test support, never production code.
+ *   length; and the whole host's on top of it, with the master bus's factories and a reporter
+ *   that answers when a case says so. Test support, never production code.
  * @instead The fake context itself → src/audio/effects/rackFake.ts, which this extends rather
  *   than restates. One voice built on it, with its reporter in hand → src/audio/sourceHarness.ts.
  */
 import { fakeContext, type FakeNode } from "./effects/rackFake";
+import type { Reported, SourcePlan } from "./sourceReporter";
 
 type FakeSource = FakeNode & {
   buffer: AudioBuffer | null;
@@ -43,4 +45,93 @@ export function sourceContext() {
     },
   });
   return { ...fake, sources };
+}
+
+/** A buffer that holds samples as well as a length, for the host that generates and decodes. */
+function sampledBuffer(channels: number, length: number, sampleRate: number): AudioBuffer {
+  const data = Array.from({ length: channels }, () => new Float32Array(length));
+  const buffer = {
+    duration: length / sampleRate,
+    length,
+    numberOfChannels: channels,
+    sampleRate,
+    getChannelData: (channel: number) => data[channel],
+    copyToChannel: (samples: Float32Array, channel: number) => {
+      data[channel]?.set(samples);
+    },
+  };
+  // oxlint-disable-next-line no-unsafe-type-assertion -- the host reads only the members above
+  return buffer as unknown as AudioBuffer;
+}
+
+/**
+ * A reporter node's port: every plan posted to it, in order (`null` for a halt), and `report`,
+ * which answers as the processor would.
+ */
+export function fakeReporterPort() {
+  let listener: ((event: MessageEvent<unknown>) => void) | null = null;
+  const plans: (SourcePlan | null)[] = [];
+  const port = {
+    addEventListener: (_type: string, next: (event: MessageEvent<unknown>) => void) => {
+      listener = next;
+    },
+    removeEventListener: () => {},
+    start: () => {},
+    postMessage: (message: SourcePlan | null) => plans.push(message),
+    close: () => {},
+  };
+  const report = (message: Reported): void => {
+    // oxlint-disable-next-line no-unsafe-type-assertion -- the reader reads only `data`
+    listener?.({ data: message } as MessageEvent<unknown>);
+  };
+  return { port, plans, report };
+}
+
+/** The four ends of the limiter a master bus sets once and never moves. */
+const limiterParam = () => ({ value: 0 });
+
+/**
+ * The fake context a whole audio host is built on: the transport's, plus the master bus's
+ * factories, a destination, a clock state, buffers that hold samples, and a decode that answers
+ * with one frame per byte, so a case can hand the host the empty decode a truncated file gives.
+ * `Reporter` stands in for the global `AudioWorkletNode` a host constructs; each one built is
+ * pushed onto `reporters`, newest last.
+ */
+// One fake host: every factory the master bus and a voice reach for, beside the reporter class
+// the host constructs, which records into the same lists.
+// oxlint-disable-next-line max-lines-per-function
+export function hostContext(sampleRate = 48_000) {
+  const fake = sourceContext();
+  const reporters: Omit<ReturnType<typeof fakeReporterPort>, "port">[] = [];
+  Object.assign(fake.context, {
+    sampleRate,
+    state: "running",
+    destination: fake.node("destination"),
+    createDynamicsCompressor: () =>
+      Object.assign(fake.node("limiter"), {
+        threshold: limiterParam(),
+        knee: limiterParam(),
+        ratio: limiterParam(),
+        attack: limiterParam(),
+        release: limiterParam(),
+      }),
+    createWaveShaper: () => Object.assign(fake.node("clip"), { curve: null, oversample: "none" }),
+    createChannelSplitter: () => fake.node("splitter"),
+    createBuffer: sampledBuffer,
+    decodeAudioData: (bytes: ArrayBuffer) =>
+      Promise.resolve(sampledBuffer(1, bytes.byteLength, sampleRate)),
+  });
+  class Reporter {
+    port;
+    constructor() {
+      const { port, plans, report } = fakeReporterPort();
+      reporters.push({ plans, report });
+      this.port = port;
+    }
+    connect(to: unknown): unknown {
+      return to;
+    }
+    disconnect(): void {}
+  }
+  return { ...fake, reporters, Reporter };
 }

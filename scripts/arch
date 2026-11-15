@@ -121,11 +121,13 @@ if (!configured) {
 // one without crossing a tier. Tests may call a constructor directly; production may not.
 // Each entry is `constructor: [the files allowed to call it]`.
 const GRAPH_CALLERS = {
-  createMasterBus: ["src/audio/context.ts"],
+  // The live host's engine is the one production caller of each: an offline render reaches them
+  // through the same engine on its own context, never a second construction (0004).
+  createMasterBus: ["src/audio/context.ts", "src/app/engine.ts"],
   buildSourceChain: ["src/audio/chain.ts", "src/audio/source.ts"],
   // And the harness every transport case is driven against, which is a test double and not a
   // second graph: a module, so more than one file of cases can share it.
-  createSourceVoice: ["src/audio/source.ts", "src/audio/sourceHarness.ts"],
+  createSourceVoice: ["src/audio/source.ts", "src/audio/sourceHarness.ts", "src/app/engine.ts"],
   // The source chain builds one rack and the master bus builds the other, on the one call both
   // hosts make, so an offline render runs through the same racks rather than a second set (0004).
   createEffectRack: ["src/audio/effects/rack.ts", "src/audio/chain.ts", "src/audio/context.ts"],

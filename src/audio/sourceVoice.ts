@@ -22,8 +22,12 @@ export type SourceVoice = {
   play(): void;
   /** Stops and forgets the playhead: the next play starts at the top. */
   stop(): void;
-  /** Stops and holds the playhead where it is, so the next play carries on from there. */
-  pause(): void;
+  /**
+   * Stops and holds the playhead where it is, so the next play carries on from there. Returns
+   * where it was held, or null when nothing was playing and the pause changed nothing. A pause
+   * inside a play's lookahead reports no stop, so the return is the only word of what it held.
+   */
+  pause(): number | null;
   /**
    * Move the playhead to `position` seconds, clamped to the buffer. Stopped, it is where the next
    * play begins; playing, the transport restarts from there without a stop. Returns where the

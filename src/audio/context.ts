@@ -9,6 +9,16 @@ import { METER_WINDOW } from "./chain";
 import { createEffectRack } from "./effects/rack";
 import { createMasterEffects, type MasterEffects } from "./masterEffects";
 
+/**
+ * The live context. Interactive latency, because the person playing it hears the gap between a
+ * command and its sound. A context built before the page has seen a gesture starts suspended and
+ * its clock stands still until it resumes; the engine resumes it on the first play, the command
+ * that is also the gesture. The engine calls this and never constructs an `AudioContext` itself.
+ */
+export function createLiveContext(): AudioContext {
+  return new AudioContext({ latencyHint: "interactive" });
+}
+
 /** Where the limiter starts working, in dB. Below it the bus is transparent. */
 const LIMITER_THRESHOLD_DB = -3;
 /** The soft clip's asymptote: the bus cannot output more than this, however many sources play. */
@@ -42,6 +52,13 @@ export type MasterPeek = {
 
 /** A read of an output with nothing in it. A reader mints one and the bus fills it in place. */
 export const emptyMasterPeek = (): MasterPeek => ({ left: 0, right: 0, level: 0 });
+
+/** Empty a read in place, for a reader with no bus to fill it: an instrument with no audio. */
+export function clearMasterPeek(out: MasterPeek): void {
+  out.left = 0;
+  out.right = 0;
+  out.level = 0;
+}
 
 /** The master bus: the node everything connects into, the rack it runs through, and the meter. */
 export type MasterBus = {

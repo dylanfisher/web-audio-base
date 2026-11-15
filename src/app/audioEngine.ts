@@ -1,0 +1,69 @@
+/**
+ * @role The contract the audio host fills: everything the command tier may ask of a graph
+ *   (sources, transport, mute, per-frame reads, counters) and nothing about how any of it is done.
+ * @instead The host that fills it → src/app/engine.ts. The double tests fill it with →
+ *   src/app/engineDouble.ts.
+ */
+import type { MasterPeek } from "@/audio/context";
+import type { SourcePeek } from "@/audio/sourcePeek";
+import type { BlobId, GenSource } from "@/lib/source";
+import type { RackId, SourceId } from "@/state/store";
+
+import type { EventBody } from "./events";
+
+/** How an event reaches the bus. `at` overrides the clock stamp when the audio thread knows. */
+export type Emit = (body: EventBody, at?: number) => void;
+
+export type Engine = {
+  /** Give this host a voice for a source the session is adding. */
+  addSource(source: SourceId): void;
+  /** Dispose the voice of a departing source; a source that was sounding reports its stop. */
+  removeSource(source: SourceId): void;
+  /** Render a generated source and hand it to the voice. Returns its duration in seconds. */
+  load(source: SourceId, ref: GenSource): number;
+  /**
+   * Decode stored bytes through this host's context, once per blob id, and hand them to the
+   * voice. `read` is asked only on a miss. Resolves to the duration, or null when `current` says
+   * a later load, a remove or a restore has overtaken this one, which then lands nowhere.
+   */
+  loadBlob(
+    source: SourceId,
+    blobId: BlobId,
+    read: () => Promise<ArrayBuffer>,
+    current: () => boolean,
+  ): Promise<number | null>;
+  /**
+   * Start one source a lookahead from now. Sources played inside one drain land together without
+   * being told to: `currentTime` does not advance inside a synchronous task.
+   */
+  play(source: SourceId): void;
+  /** Stop and forget the playhead: the next play starts at the top. */
+  stop(source: SourceId): void;
+  /** Stop and hold the playhead, so the next play carries on from there. */
+  pause(source: SourceId): void;
+  /** Move the playhead: where the next play begins, or where a playing source carries on. */
+  seek(source: SourceId, position: number): void;
+  /** Whether a source is planned, including one still waiting inside the lookahead. */
+  planned(source: SourceId): boolean;
+  /** Whether a source is heard: a gain of its own after the meter's tap, never a stop (0004). */
+  setMuted(source: SourceId, muted: boolean): void;
+  /**
+   * The per-frame read, written into `out`, never allocating. Null is the master rack, whose
+   * read is its instances' meters and lanes and no transport's.
+   */
+  peek(source: RackId, out: SourcePeek): void;
+  /** The whole output's read, beside the per-source one: a sum of meters is not what the bus
+   *  carries. */
+  masterPeek(out: MasterPeek): void;
+  /** The context's clock: suspended until a gesture starts it. */
+  contextState(): AudioContextState;
+  /**
+   * The audio thread's average load over the last interval, 0 to 1, or null while nothing is
+   * measuring and forever in a browser that cannot answer (0007).
+   */
+  renderLoad(): number | null;
+  /** Start or stop measuring `renderLoad`. Stopping clears the number rather than leaving it. */
+  measureRenderLoad(enabled: boolean): void;
+  /** What the decoded buffers held weigh, in bytes: they live outside the JS heap. */
+  bufferBytes(): number;
+};

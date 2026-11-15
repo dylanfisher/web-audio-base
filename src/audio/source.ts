@@ -143,11 +143,12 @@ export function createSourceVoice(
       halt("command");
     },
     pause: () => {
-      if (playing === null) return;
+      if (playing === null) return null;
       // Inside the lookahead this is where the play would have started, so a pause there holds
       // that rather than losing it.
       pausedAt = playhead();
       halt("paused");
+      return pausedAt;
     },
     seek: (position) => {
       if (buffer === null) throw new Error("source.seek with nothing loaded");

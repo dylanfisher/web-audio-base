@@ -4,6 +4,7 @@
  * @instead What a command does once it is trusted → src/app/execute.ts.
  */
 import { assertDurableText, flag, isRecord } from "@/lib/guards";
+import { assertSourceRef } from "@/lib/source";
 import { assertSourceId } from "@/state/store";
 
 import type { Command, DurableEditCommand } from "./commands";
@@ -21,8 +22,15 @@ const COMMAND_HISTORY = {
   "source.remove": "durable",
   "source.reorder": "durable",
   "source.activate": "durable",
+  "source.load": "durable",
   "source.mute": "durable",
   "source.rename": "durable",
+  "source.play": "none",
+  "source.play.toggle": "none",
+  "source.pause": "none",
+  "source.stop": "none",
+  "source.seek": "none",
+  "session.rewind": "none",
   "gesture.end": "none",
 } as const satisfies { [T in Command["t"]]: HistoryClass<T> };
 
@@ -64,6 +72,9 @@ export function assertDurableEdit(command: unknown): asserts command is DurableE
     case "source.add":
     case "source.rename":
       assertDurableText(raw.name, `${raw.t} name`);
+      return;
+    case "source.load":
+      assertSourceRef(raw.ref, "source.load ref");
       return;
     case "source.mute":
       flag(raw.muted, "source.mute muted");

@@ -4,21 +4,37 @@
  * @instead What a command does → src/app/execute.ts. The shape checks untyped input passes →
  *   src/app/wire.ts. This file wires the pieces together and owns their shared state.
  */
+import { clearMasterPeek, emptyMasterPeek, type MasterPeek } from "@/audio/context";
+import { clearSourcePeek, emptySourcePeek, type SourcePeek } from "@/audio/sourcePeek";
 import { LOOKAHEAD_SECS } from "@/audio/transport";
-import { createSessionStore, type SessionReader, type SessionState } from "@/state/store";
+import {
+  createSessionStore,
+  sourceIdsOf,
+  type RackId,
+  type SessionReader,
+  type SessionState,
+  type SessionStore,
+} from "@/state/store";
 
+import type { Emit, Engine } from "./audioEngine";
 import { EventBus } from "./bus";
 import type { Clock } from "./clock";
 import type { Command, Envelope } from "./commands";
 import type { Event } from "./events";
 import { execute } from "./execute";
+// The composition root names each piece it joins once: the count is how many pieces there are.
+// oxlint-disable-next-line import/max-dependencies
 import { CommandQueue } from "./queue";
 import type { Runtime } from "./runtime";
-import { HEAP_READ_INTERVAL_MS, heapMb, type Stats } from "./stats";
+import { BYTES_PER_MB, HEAP_READ_INTERVAL_MS, heapMb, type Stats } from "./stats";
 
 export { HEAP_READ_INTERVAL_MS };
 
-/** The whole session as JSON, with the clock's `at`. */
+/**
+ * The whole session as JSON, with `at`: how long this performance has been running, which
+ * `session.rewind` returns to nought. Not the audio clock: that is `stats().at`, which an
+ * envelope's own `at` is stated on.
+ */
 type Probe = { at: number } & SessionState;
 
 /**
@@ -38,24 +54,66 @@ export type Instrument = {
    * never allocated. The heap, whose source allocates to be read, is asked on its own cadence.
    */
   stats(): Readonly<Stats>;
+  /**
+   * Turn `stats().audioLoad` on and off. The audio thread reports its load only while something
+   * asks, so the counter costs nothing while nobody is reading it.
+   */
+  measureRenderLoad(enabled: boolean): void;
   /** Every event, as it is emitted, in order; returns unsubscribe. */
   on(listener: (event: Event) => void): () => void;
   /** The ring's view of recent events, oldest first. */
   ring(): Event[];
   /** Deliver scheduled envelopes that have come due. The host decides how often. */
   pump(): void;
+  /**
+   * The per-frame read, the third channel beside probe() and the log: a source's playhead, meter
+   * and lane phases as numbers, or the master rack's with `null`. It never allocates: each call
+   * refills one object per source, valid until the next read of the same one. With no engine it
+   * reads zeros, the way probe() reads a silent session.
+   */
+  peek(source: RackId): Readonly<SourcePeek>;
+  /** The same read for the whole output: one object, refilled in place, zeros with no engine. */
+  masterPeek(): Readonly<MasterPeek>;
   /** The session for subscribers, read-only by type: every write still goes through `send()`. */
   state: SessionReader;
 };
 
+/**
+ * `makeEngine` is a factory rather than an engine because the engine emits: it needs the bus this
+ * function is about to build. Omit it and the instrument runs with no audio at all, which is what
+ * the pure tests use.
+ */
 // The composition root: this closure owns the store, bus, queue and scratch every member reads,
 // and each member is a few lines of delegation into them. Split, that shared state would be
 // threaded through helpers with one caller each.
 // oxlint-disable-next-line max-lines-per-function
-export function createInstrument(clock: Clock): Instrument {
+export function createInstrument(
+  clock: Clock,
+  makeEngine?: (store: SessionStore, emit: Emit) => Engine,
+): Instrument {
   const store = createSessionStore();
   const bus = new EventBus(clock);
-  const runtime: Runtime = { store, bus };
+  const engine =
+    makeEngine?.(store, (body, at) => {
+      bus.emit(body, at);
+    }) ?? null;
+  /**
+   * Where this performance's elapsed run is measured from. The audio clock cannot be rewound:
+   * every envelope is stamped against it, and `stats().at` still reads it. So a rewind moves this
+   * instead, and `probe().at` is the clock less it.
+   */
+  let runFrom = 0;
+  const runtime: Runtime = {
+    store,
+    bus,
+    engine,
+    rewind: () => {
+      runFrom = clock.now();
+    },
+  };
+  // The peek scratch: one object per source, minted on its first read and refilled after that.
+  const scratch = new Map<RackId, SourcePeek>();
+  const masterScratch = emptyMasterPeek();
 
   // The counters' scratch: stats() is read once a frame, and a fresh object per read would be
   // garbage sixty times a second.
@@ -116,23 +174,48 @@ export function createInstrument(clock: Clock): Instrument {
         syncTicket = outer;
       }
     },
-    probe: () => ({ at: clock.now(), ...store.getState() }),
+    probe: () => ({ at: clock.now() - runFrom, ...store.getState() }),
     stats: () => {
       statsScratch.at = clock.now();
       statsScratch.events = bus.emitted();
       statsScratch.dropped = bus.dropped();
       statsScratch.queued = queue.depth();
+      statsScratch.context = engine?.contextState() ?? "none";
+      statsScratch.audioLoad = engine?.renderLoad() ?? null;
       const wall = performance.now();
       if (wall - heapReadAt >= HEAP_READ_INTERVAL_MS) {
         heapReadAt = wall;
         statsScratch.heapMb = heapMb();
       }
+      statsScratch.bufferMb = (engine?.bufferBytes() ?? 0) / BYTES_PER_MB;
       return statsScratch;
+    },
+    measureRenderLoad: (enabled) => {
+      engine?.measureRenderLoad(enabled);
     },
     on: (listener) => bus.on(listener),
     ring: () => bus.ring(),
     pump: () => {
       queue.pump();
+    },
+    peek: (source) => {
+      // A removed source's scratch would otherwise go on answering zeros for something gone.
+      if (source !== null && !sourceIdsOf(store.getState().sourceList).includes(source)) {
+        throw new Error(`no source ${source}`);
+      }
+      let out = scratch.get(source);
+      if (out === undefined) {
+        out = emptySourcePeek();
+        scratch.set(source, out);
+      }
+      if (engine === null) clearSourcePeek(out);
+      else engine.peek(source, out);
+      return out;
+    },
+    masterPeek: () => {
+      if (engine === null) clearMasterPeek(masterScratch);
+      else engine.masterPeek(masterScratch);
+      return masterScratch;
     },
     state: { getState: store.getState, subscribe: store.subscribe },
   };
