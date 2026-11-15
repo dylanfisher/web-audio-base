@@ -59,10 +59,10 @@ function reporter() {
       send({ id: 1, startTime: 1, offset: 0.5, endsAt: 3, ...partial } satisfies SourcePlan);
     },
     send,
-    /** Run one render block whose start is `when` on the audio clock. */
+    /** Run one render block whose start is `when` on the audio clock; answers whether it keeps going. */
     at: (when: number) => {
       clock = when;
-      instance.process();
+      return instance.process();
     },
   };
 }
@@ -117,6 +117,15 @@ describe("the source reporter between plans", () => {
       { t: "started", id: 1, at: 1, offset: 0.5 },
       { t: "started", id: 2, at: 5, offset: 0.5 },
     ] satisfies Reported[]);
+  });
+
+  it("stops processing once its voice is gone, so the node can be collected", () => {
+    const { posted, plan, send, at } = reporter();
+    plan();
+    expect(at(0)).toBe(true);
+    send({ t: "dispose" });
+    expect(at(1)).toBe(false);
+    expect(posted).toEqual([]);
   });
 
   it("echoes a sync token once every message before it has arrived", () => {

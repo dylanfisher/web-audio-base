@@ -104,3 +104,12 @@ describe("the source reporter's port", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("the source reporter's dispose", () => {
+  it("tells the processor to stop before the port closes", () => {
+    const { reporter, posted } = node();
+    createSourceReporter(reporter, () => {}).dispose();
+    // A processor that went on processing would keep its node alive for the life of the context.
+    expect(posted).toEqual([{ t: "dispose" }]);
+  });
+});

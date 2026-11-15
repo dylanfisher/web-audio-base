@@ -70,7 +70,8 @@ type SyncAsked = { t: "sync"; token: number };
 /**
  * A reporter node's port: every plan posted to it, in order (`null` for a halt), and `report`,
  * which answers as the processor would. A sync barrier is held apart from the plans until
- * `answerSyncs` answers every one asked so far, as the processor would once it had caught up.
+ * `answerSyncs` answers every one asked so far, as the processor would once it had caught up, and
+ * the word that a voice is gone goes nowhere.
  */
 export function fakeReporterPort() {
   let listener: ((event: MessageEvent<unknown>) => void) | null = null;
@@ -82,9 +83,9 @@ export function fakeReporterPort() {
     },
     removeEventListener: () => {},
     start: () => {},
-    postMessage: (message: SourcePlan | SyncAsked | null) => {
-      if (message !== null && "t" in message) syncs.push(message.token);
-      else plans.push(message);
+    postMessage: (message: SourcePlan | SyncAsked | { t: "dispose" } | null) => {
+      if (message === null || !("t" in message)) plans.push(message);
+      else if (message.t === "sync") syncs.push(message.token);
     },
     close: () => {},
   };

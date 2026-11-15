@@ -38,10 +38,17 @@ export type SourceReporter = {
   post(plan: SourcePlan | null): void;
   /** Resolves after the reporter has received every plan and returned every prior report. */
   sync(): Promise<void>;
-  /** Close the port and let the node go; every sync still pending is forgotten with it. */
+  /**
+   * Tell the processor to stop, close the port and let the node go; every sync still pending is
+   * forgotten with it. A processor that went on processing would keep its node alive for the life
+   * of the context, so it is told first.
+   */
   dispose(): void;
 };
 
+// One closure over the port's listener and the syncs pending on it: split, both would be handed
+// to helpers with one caller each.
+// oxlint-disable-next-line max-lines-per-function
 export function createSourceReporter(
   reporter: AudioWorkletNode,
   onReport: (message: Reported) => void,
@@ -83,6 +90,7 @@ export function createSourceReporter(
         reporter.port.postMessage({ t: "sync", token });
       }),
     dispose: () => {
+      reporter.port.postMessage({ t: "dispose" });
       reporter.port.removeEventListener("message", listener);
       reporter.port.close();
       reporter.disconnect();

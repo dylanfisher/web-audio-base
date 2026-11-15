@@ -24,7 +24,15 @@ class SourceReporter extends AudioWorkletProcessor {
     super();
     this.plan = null;
     this.started = false;
+    this.disposed = false;
     this.port.addEventListener("message", (event) => {
+      if (event.data?.t === "dispose") {
+        // The voice is gone. A processor that keeps returning true keeps its node alive for the
+        // life of the context, whoever still references it, so this one stops.
+        this.disposed = true;
+        this.plan = null;
+        return;
+      }
       if (event.data?.t === "sync") {
         // Messages on each side of one port are ordered. Receiving this echo means every plan
         // before it reached the processor, and every report before it reached the main thread:
@@ -40,6 +48,7 @@ class SourceReporter extends AudioWorkletProcessor {
   }
 
   process() {
+    if (this.disposed) return false;
     const plan = this.plan;
     if (plan === null) return true;
     // `currentTime` is the start of this block, so a fact is noticed within one render quantum of

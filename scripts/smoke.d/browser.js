@@ -6,8 +6,15 @@ import { AudioDeviceGone, audioDeviceGone, stoppedByDevice } from "./audioDevice
 import { exportAudioFile, SETTLE_ASK_SECS } from "./exportAudio.js";
 import { exportReleasesSamples } from "./exportRelease.js";
 import { inLane } from "./harness.js";
+import { leaks } from "./leaks.js";
 import { openPage } from "./page.js";
 import { exportParity } from "./parity.js";
+import { reload } from "./reload.js";
+import { renderLanes } from "./renderLanes.js";
+import { renderMaster } from "./renderMaster.js";
+import { renderSources } from "./renderSources.js";
+import { renderTone } from "./renderTone.js";
+import { save } from "./save.js";
 
 /**
  * The lanes, and the whole of the browser half. Each is one page of its own, and they run at once:
@@ -29,7 +36,53 @@ const LANES = [
     prelude: async ({ page }) => {
       await page.waitForFunction((ask) => window.base.stats().at > ask, SETTLE_ASK_SECS);
     },
-    scenarios: [exportParity, exportAudioFile, exportReleasesSamples],
+    scenarios: [
+      exportParity,
+      exportAudioFile,
+      exportReleasesSamples,
+      renderSources,
+      renderTone,
+      renderMaster,
+      renderLanes,
+    ],
+  },
+  {
+    /**
+     * The storage path: a session saved, the same origin reloaded and restored, and then what a
+     * removed source leaves in the heap. It is the one lane with a reload in it.
+     */
+    name: "storage",
+    /**
+     * Something to store in every durable field a source has: on the opening's source `a`, a
+     * value, a mute, a lane, and a bypassed trim holding a lane of its own; and a second source,
+     * active, playing a tone.
+     */
+    prelude: async ({ page }) => {
+      await page.evaluate(() => {
+        const lane = [
+          { at: 0, value: 0.2 },
+          { at: 1, value: 0.8 },
+        ];
+        const base = window.base;
+        base.send({ t: "param.set", source: "a", param: "source.gain", value: 0.4 });
+        base.send({ t: "source.mute", source: "a", muted: true });
+        base.send({ t: "automation.set", source: "a", param: "source.gain", points: lane });
+        base.send({ t: "effect.add", source: "a", id: "t", effect: "trim" });
+        base.send({
+          t: "automation.set",
+          source: "a",
+          instance: "t",
+          param: "trim.gain",
+          points: lane,
+        });
+        base.send({ t: "effect.bypass", source: "a", instance: "t", bypassed: true });
+        base.send({ t: "source.add", source: "b", name: "B" });
+        base.send({ t: "source.load", source: "b", ref: { gen: "sine" } });
+        base.send({ t: "source.activate", source: "b" });
+      });
+      await page.waitForFunction(() => window.base.probe().sources.b?.duration > 0);
+    },
+    scenarios: [save, reload, leaks],
   },
 ];
 
