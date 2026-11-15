@@ -3,6 +3,8 @@
  *   that run at once, each on a page of its own. The page itself is opened by ./page.js.
  */
 import { AudioDeviceGone, audioDeviceGone, stoppedByDevice } from "./audioDevice.js";
+import { exportAudioFile, SETTLE_ASK_SECS } from "./exportAudio.js";
+import { exportReleasesSamples } from "./exportRelease.js";
 import { inLane } from "./harness.js";
 import { openPage } from "./page.js";
 import { exportParity } from "./parity.js";
@@ -19,7 +21,15 @@ const LANES = [
   {
     /** The renders and exports, each against the session the shared opening leaves. */
     name: "renders",
-    scenarios: [exportParity],
+    /**
+     * The instrument's clock past `SETTLE_ASK_SECS`: ./exportAudio.js asks for a take at the ear
+     * with the whole performance behind it, and asserts the export shortened that to what the
+     * session settles in, which a performance no older than its settle cannot show.
+     */
+    prelude: async ({ page }) => {
+      await page.waitForFunction((ask) => window.base.stats().at > ask, SETTLE_ASK_SECS);
+    },
+    scenarios: [exportParity, exportAudioFile, exportReleasesSamples],
   },
 ];
 

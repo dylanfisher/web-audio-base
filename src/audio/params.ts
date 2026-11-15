@@ -4,7 +4,7 @@
  *   value lookup is (instance, param), because a rack holds instances of entries (0003).
  * @instead An effect's own parameters → its plugin file in src/audio/effects/.
  */
-import type { EffectInstanceId, ParamDeclaration, ParamSpec } from "./effects/contract";
+import type { Effect, EffectInstanceId, ParamDeclaration, ParamSpec } from "./effects/contract";
 import {
   EFFECT_PARAMS,
   effectById,
@@ -125,6 +125,18 @@ export function effectAutomationParamIds(effect: EffectId): EffectAutomationPara
 /** Every parameter one effect declares, at its default: what a fresh instance starts from. */
 export function effectParamDefaults(effect: EffectId): EffectParamValues {
   return Object.fromEntries(effectById(effect).params.map((param) => [param.id, param.default]));
+}
+
+/**
+ * How many seconds one instance, at its values, goes on sounding like what it was fed: its plugin's
+ * own `settle` (0002), asked through the base `Effect`, whose values are any of the registry's,
+ * because a record for one plugin satisfies no other.
+ */
+export function effectSettleSecs(effect: EffectId, values: EffectParamValues): number {
+  const plugin: Effect = effectById(effect);
+  return plugin.settle(
+    Object.fromEntries(effectParamIds(effect).map((id) => [id, paramIn(values, id)])),
+  );
 }
 
 /** Every source parameter at its default: what a fresh source starts from, derived not restated. */
