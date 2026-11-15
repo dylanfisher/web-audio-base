@@ -98,7 +98,7 @@ export const LANE_SEAM_SECS = 0.005;
  * caller re-arms the same points against every cycle it schedules ahead. `base` is the
  * parameter's manual value, which holds until the lane's first point. Whatever was scheduled from
  * `origin` onwards is replaced; earlier cycles are left to finish. `now` is how far the rendering
- * thread has got, which decides how this cycle holds what came before it.
+ * thread has got, which decides how this cycle holds what came before it (0005).
  */
 export function scheduleAutomation(
   target: AudioParam,

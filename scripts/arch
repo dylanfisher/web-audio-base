@@ -120,7 +120,13 @@ if (!configured) {
 // app file to import any audio file, which would let an export-only graph grow beside the live
 // one without crossing a tier. Tests may call a constructor directly; production may not.
 // Each entry is `constructor: [the files allowed to call it]`.
-const GRAPH_CALLERS = {};
+const GRAPH_CALLERS = {
+  createMasterBus: ["src/audio/context.ts"],
+  buildSourceChain: ["src/audio/chain.ts"],
+  // The source chain builds one rack and the master bus builds the other, on the one call both
+  // hosts make, so an offline render runs through the same racks rather than a second set (0004).
+  createEffectRack: ["src/audio/effects/rack.ts", "src/audio/chain.ts", "src/audio/context.ts"],
+};
 for (const file of walk(SRC)) {
   const rel = relative(ROOT, file);
   const source = readFileSync(file, "utf8");
