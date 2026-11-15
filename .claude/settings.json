@@ -4,7 +4,11 @@
       "Bash(./scripts/check)",
       "Bash(./scripts/dev:*)",
       "Bash(./scripts/setup)",
-      "Bash(./scripts/test:*)"
+      "Bash(./scripts/test:*)",
+      "Bash(./scripts/map:*)",
+      "Bash(./scripts/arch)",
+      "Bash(./scripts/lint)",
+      "Bash(pnpm version:*)"
     ],
     "deny": [
       "Bash(op read:*)",

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Installed ahead of their first import so a clone starts with the stack decided. Delete a
+  // name from this list the day something in src/ imports it.
+  "ignoreDependencies": [
+    "@base-ui/react",
+    "@phosphor-icons/react",
+    "class-variance-authority",
+    "zustand",
+    // Run from scripts/, which knip does not read: jscpd by scripts/check, playwright by
+    // scripts/setup to install Chromium.
+    "jscpd",
+    "playwright",
+  ],
+}

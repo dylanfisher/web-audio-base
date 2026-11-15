@@ -7,6 +7,11 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+if [ ! -x node_modules/.bin/oxlint ]; then
+  printf '\033[31m✗ dependencies missing — run ./scripts/setup.\033[0m\n' >&2
+  exit 1
+fi
+
 failures=()
 
 # run <name> <command...> — print a header, run it, record the failure, continue.
@@ -15,9 +20,6 @@ run() {
   printf '\n\033[1m▸ %s\033[0m\n' "$name"
   if ! "$@"; then failures+=("$name"); fi
 }
-
-# Setup-time steps and the todo() placeholder. Deleted, with this line, once the project is set up.
-[ -e scripts/scaffold-check ] && source scripts/scaffold-check
 
 # AGENTS.md is the highest-leverage file in the repo and the easiest to let rot.
 # The limit is in words, not lines: a line cap is met by packing a rule onto one
@@ -68,14 +70,30 @@ run links bash -c '
   echo "all relative links resolve"
 '
 
-run format    todo "npx prettier --check ."
-run lint      todo "npx eslint ."
-run typecheck todo "npx tsc --noEmit"   # delete this step entirely if the language is untyped
-run arch      todo "npx depcruise --validate"   # or ./scripts/arch — see the Tiers table in docs/map.md
-# Principles 1 and 3 by tool: a literal or block defined in more than one place, and
-# public API nothing outside its module calls. Delete a step the project declines.
-run dupes     todo "npx jscpd --exit-code 1 src"
-run surface   todo "npx knip"
+# docs/map.md holds no inventory, so "does this already exist?" is answered by ./scripts/map,
+# which can only answer it if every file carries its one @role line.
+run roles     ./scripts/map --check
+
+# A decision is addressed by its number, from the plan, other records and comments. Two files
+# sharing one number make every one of those references ambiguous, silently.
+run decisions bash -c '
+  dupes=$(ls docs/decisions | sed "s/-.*//" | sort | uniq -d)
+  if [ -n "$dupes" ]; then
+    echo "two decisions share one number:" >&2
+    for n in $dupes; do ls docs/decisions/"$n"-* | sed "s/^/  /" >&2; done
+    exit 1
+  fi
+  echo "$(ls docs/decisions/*.md | wc -l | tr -d " ") decisions, numbered uniquely"
+'
+
+run format    node_modules/.bin/oxfmt --check .
+run lint      ./scripts/lint
+run typecheck node_modules/.bin/tsc --noEmit
+run arch      ./scripts/arch
+# Principles 1 and 3 by tool: a block of eight or more lines that appears twice in src/, and
+# public API nothing outside its module uses. Config: .jscpd.json and knip.jsonc.
+run dupes     node_modules/.bin/jscpd src
+run surface   node_modules/.bin/knip
 run test      ./scripts/test
 
 if [ ${#failures[@]} -gt 0 ]; then

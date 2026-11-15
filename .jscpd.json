@@ -1,0 +1,6 @@
+{
+  "minLines": 8,
+  "exitCode": 1,
+  "reporters": ["console"],
+  "ignore": ["**/*.test.ts", "**/*.test.tsx", "src/ui/components/**"]
+}

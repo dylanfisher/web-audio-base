@@ -1,0 +1,151 @@
+/* Design tokens: the one source of colour, radius and type. No colour literal belongs anywhere
+   else, including Tailwind arbitrary values like `text-[#fff]`.
+
+   Names follow the shadcn convention so `pnpm dlx shadcn@latest add <component>` drops
+   components in without hand-editing their classes. */
+
+/* Each colour is written once, as `light-dark(light, dark)`. The scheme in force is
+   `color-scheme` alone, so "follow the system" is the browser default, needs no JavaScript,
+   and cannot flash. A `.light` or `.dark` class on the root overrides it. */
+:root {
+  color-scheme: light dark;
+}
+
+.light {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+/* Tailwind's `dark:` variant has to agree with `color-scheme`: it applies under an explicit
+   `.dark`, and under system dark unless `.light` overrides it. */
+@custom-variant dark {
+  &:where(.dark, .dark *) {
+    @slot;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(.light), :root:not(.light) *) {
+      @slot;
+    }
+  }
+}
+
+:root {
+  --radius: 0.5rem;
+
+  --background: light-dark(oklch(1 0 0), oklch(0.145 0 0));
+  --foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --card: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+  --card-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --popover: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+  --popover-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --primary: light-dark(oklch(0.666 0.179 58.318), oklch(0.769 0.188 70.08));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.145 0 0));
+  --secondary: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  --secondary-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
+  --muted: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  --muted-foreground: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+  --accent: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  --accent-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
+  --destructive: light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216));
+  /* Black in both schemes: a light wash over a dark page lifts it instead of dimming it. Heavier
+     in the dark, where 10% is invisible. */
+  --overlay: light-dark(oklch(0 0 0 / 10%), oklch(0 0 0 / 50%));
+  --border: light-dark(oklch(0 0 0 / 12%), oklch(1 0 0 / 12%));
+  --input: light-dark(oklch(0 0 0 / 15%), oklch(1 0 0 / 15%));
+  --ring: light-dark(oklch(0.708 0 0), oklch(0.556 0 0));
+}
+
+/* A canvas painter that reads a token off computed style gets unregistered custom properties as
+   raw `light-dark(…)` text, which `fillStyle` drops without an error. Registering a token as
+   `<color>` makes the scheme resolve first. Register any token a canvas reads the same way. */
+@property --primary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: oklch(0.5 0 0);
+}
+
+/* Both stacks are the platform's own, so nothing downloads and text paints on the first frame.
+   `font-mono` is for readouts whose digits must hold a column as they change. */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --text-2xs: 0.625rem;
+}
+
+/* Type variations. One utility per variation, carrying every property that must move together:
+   size, weight, leading, tracking, case. A call site names the variation and adds no `text-*`
+   size, `font-*`, `leading-*` or `tracking-*` of its own. Colour stays a separate class, because
+   one variation is foreground in one place and muted in the next. */
+
+/** A page's one large heading. */
+@utility type-display {
+  font-size: var(--text-2xl);
+  line-height: var(--leading-tight);
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+}
+
+/** Section headings. */
+@utility type-title {
+  font-size: var(--text-sm);
+  line-height: var(--leading-tight);
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+}
+
+/** Prose: descriptions, nav, links. */
+@utility type-body {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  font-weight: 400;
+}
+
+/** Uppercase micro-labels: a control's caption. */
+@utility type-eyebrow {
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  font-weight: 500;
+  letter-spacing: var(--tracking-widest);
+  text-transform: uppercase;
+}
+
+/** Digits that change in place. Mono and tabular always travel together. */
+@utility type-readout {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-overlay: var(--overlay);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}

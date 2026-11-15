@@ -8,13 +8,13 @@ and write down why when a rule comes from something that went wrong.
 
 ## Roles and settings
 
-| Setting | This project |
-|---|---|
-| Integration branch: where finished work lands | {{`main`}} |
-| Builders running at once | {{3}} |
-| Review | {{a fresh reviewer for every build}} |
-| Plan and progress log | {{`docs/plan.md`, committed}} |
-| Models | {{builders that change several files: the strongest model; everyone else: the default}} |
+| Setting                                       | This project                                                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Integration branch: where finished work lands | `main`                                                                                                                    |
+| Builders running at once                      | 3                                                                                                                         |
+| Review                                        | a fresh reviewer for every build                                                                                          |
+| Plan and progress log                         | `docs/plan.md`, committed                                                                                                 |
+| Models                                        | builders that change several files: Opus; reviews, fixes, searches and checks: the Sonnet default (the owner's CLAUDE.md) |
 
 ## Plans
 
@@ -40,6 +40,14 @@ and write down why when a rule comes from something that went wrong.
    does that at merge. Never push.
 7. Report: commit sha(s), what changed, each test added and how it failed before the change,
    judgment calls, and anything the owner should check by hand.
+8. **Write the report to a file outside the repo and reply with only its path.** The orchestrator
+   receives your final message, not your transcript; a long report followed by "done" never
+   arrives. The file's first line is `VERDICT: <one word> — <one clause>`.
+9. **Waive a lint warning at its site, never broader.** One `oxlint-disable-next-line` with a
+   comment saying why. No directory-wide override, no raised cap.
+10. **Never kill a server you did not start, and never start one beside the harness.** The
+    browser harness (`./scripts/drive`, once ported) starts, reuses and reaps its own; a server
+    you start yourself is one nobody else can tell apart from the owner's.
 
 ## Reviewers
 
@@ -50,6 +58,9 @@ and write down why when a rule comes from something that went wrong.
    drives it through the real parts.
 4. Report PASS or FAIL. For each finding: file:line, the problem, a concrete failure scenario,
    and whether it blocks. Keep nits apart from blockers.
+5. **Refute before you report.** If you can't name the failing input or the line that makes the
+   failure inevitable, drop the finding and say so in one line.
+6. Report to a file and reply with its path, as builders do (rule 8).
 
 ## Orchestrator
 
@@ -59,16 +70,20 @@ and write down why when a rule comes from something that went wrong.
    Don't describe a decided approach from memory.
 4. When two briefs touch the same idea, name in each what the other adds, and tell the later one
    to build on it. Two builders working blind each define it.
-5. Fixes for a FAIL go back to a builder, and a fresh reviewer checks them. After a second FAIL
+5. **Give a reviewer the step's text from the plan and the diff, and nothing else.** Your own
+   description of the diff is what the review exists to check.
+6. **A step that owns a wall clock runs alone.** Measuring (`./scripts/measure`, `profile`,
+   `bench`, once ported) while other builders load the machine measures them.
+7. Fixes for a FAIL go back to a builder, and a fresh reviewer checks them. After a second FAIL
    with the same cause, don't send a third patch round: narrow the scope, change the design, or
    ask the owner.
-6. Merge onto the integration branch with `git merge --no-ff --no-commit`, bump the version by the
+8. Merge onto the integration branch with `git merge --no-ff --no-commit`, bump the version by the
    largest bump among the step's commits (docs/writing.md), and commit the merge with the bump in
    it. Then run `./scripts/check`. A flaky test that fails a merge
    gets a hunt for its cause, not a rerun.
-7. After a merge, remove the worktree and delete the branch. Left behind, worktrees cost gigabytes
+9. After a merge, remove the worktree and delete the branch. Left behind, worktrees cost gigabytes
    and slow every search of the repo.
-8. Save the owner's screenshots in `tmp/shots/` as they arrive, named for what they show, and give
-   builders the paths. Describe what to match next to the image, never instead of it.
-9. Before a session ends or moves machines, write `tmp/handoff.md`: what merged, what's in
-   flight and on which branch, what waits on the owner, and the next steps in order.
+10. Save the owner's screenshots in `tmp/shots/` as they arrive, named for what they show, and give
+    builders the paths. Describe what to match next to the image, never instead of it.
+11. Before a session ends or moves machines, write `tmp/handoff.md`: what merged, what's in
+    flight and on which branch, what waits on the owner, and the next steps in order.

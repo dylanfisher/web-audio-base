@@ -37,50 +37,57 @@ Format: [Conventional Commits](https://www.conventionalcommits.org/).
 <footer>
 ```
 
-| Type | For |
-|---|---|
-| `feat` | New behavior a user or caller can see |
-| `fix` | A bug fix |
-| `refactor` | Behavior unchanged, structure changed |
-| `perf` | Faster or smaller, behavior unchanged |
-| `test` | Tests only |
-| `docs` | Documentation only |
-| `build` / `ci` | Dependencies, build config, CI |
-| `chore` | Anything else that doesn't touch shipped code |
+| Type       | For                                           |
+| ---------- | --------------------------------------------- |
+| `feat`     | New behavior a user or caller can see         |
+| `fix`      | A bug fix                                     |
+| `refactor` | Behavior unchanged, structure changed         |
+| `perf`     | Faster or smaller, behavior unchanged         |
+| `test`     | Tests only                                    |
+| `docs`     | Documentation only                            |
+| `build`    | Dependencies, build config                    |
+| `chore`    | Anything else that doesn't touch shipped code |
 
 - **Summary:** imperative mood ("add", not "added"), lowercase after the colon, no trailing period,
   72 characters max for the whole title line. It completes the sentence "This commit will…".
-- **Scope:** optional. When used, it's a tier or feature name from [map.md](map.md), not a filename.
+- **Scope:** optional. When used, it's a tier name from [map.md](map.md): `lib`, `audio`,
+  `workers`, `state`, `app` or `ui`. Never a filename.
 - **Body:** required unless the title says everything. Explain why the change was made, what
   alternatives were rejected, and anything a reviewer should look at closely. Don't list the files
   changed — the diff does that. Wrap at 72.
-- **Footer:** `BREAKING CHANGE: <what breaks and how to migrate>`, `Refs #123`, `Co-authored-by:`.
+- **Footer:** `BREAKING CHANGE: <what breaks and how to migrate>`, or `Refs NNNN` for the decision
+  record the change implements. No `Co-authored-by:` for an agent.
+- **Enforced** by `.githooks/commit-msg` (type, scope, case, period, length). `./scripts/setup`
+  points git at `.githooks/`.
 - **One logical change per commit.** Formatting, renames, and tier promotions go in their own
   commit, separate from the work that prompted them.
 
 ```
-fix(billing): round invoice totals after tax, not before
+feat(audio): chain a rack onto any source or the master
 
-Rounding each line item first drifted totals by up to a cent per line
-on large invoices. Round once at the end, matching how the payment
-provider computes the charge.
+A rack used to end at the master only. Each source now owns one, so a
+clone can process a stem before it is mixed. The offline render builds
+the same racks through the same constructor, so an export still matches
+what was heard.
 
-Refs #214
+Refs 0004
 ```
 
 ## Versioning
 
-[Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. The version lives in the one file
-AGENTS.md names, and changes only through the bump command in its Commands table.
+[Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. The version lives in
+`package.json`, and changes only through `pnpm version <major|minor|patch> --no-git-tag-version`,
+which AGENTS.md's Commands table names. `.githooks/pre-commit` refuses a commit on `main` that
+leaves it unchanged.
 
 **Every commit bumps the version, in the same commit.** The commit type decides by how much:
 
-| Commit | From 1.0.0 | Before 1.0.0 |
-|---|---|---|
-| Breaking: `!` after the type, or a `BREAKING CHANGE:` footer | major | minor |
-| `feat` | minor | patch |
-| `fix`, `perf` | patch | patch |
-| Everything else: `refactor`, `test`, `docs`, `build`, `ci`, `chore` | patch | patch |
+| Commit                                                        | From 1.0.0 | Before 1.0.0 |
+| ------------------------------------------------------------- | ---------- | ------------ |
+| Breaking: `!` after the type, or a `BREAKING CHANGE:` footer  | major      | minor        |
+| `feat`                                                        | minor      | patch        |
+| `fix`, `perf`                                                 | patch      | patch        |
+| Everything else: `refactor`, `test`, `docs`, `build`, `chore` | patch      | patch        |
 
 - **Start at `0.1.0`.** Below 1.0 anything may change, which is what the Pre-release boundary in
   AGENTS.md already allows. Release `1.0.0` when that boundary is deleted, at the first production

@@ -1,21 +1,57 @@
 #!/usr/bin/env bash
 # Run the tests.
-#   ./scripts/test                   the whole suite
+#   ./scripts/test                   the whole suite, skipped when its inputs match the last pass
 #   ./scripts/test --changed [ref]   only the tests for the files changed since ref (default
 #                                    HEAD), uncommitted and untracked files included. A change
-#                                    to a shared input (the manifest, test helpers, this
-#                                    script) runs the whole suite.
-#   ./scripts/test <args>            passes args to the test runner, for a focused run
+#                                    to a shared input (the manifest, the lockfile, a config,
+#                                    this script) runs the whole suite: vite.config.ts lists them
+#                                    as forceRerunTriggers.
+#   ./scripts/test <args>            passes args to vitest, for a focused run. Never skipped.
+#
+#   TEST_FORCE=1     run the whole suite even when its inputs match the last pass
+#   TEST_LOW=1       low priority: niced, two workers. For a builder running beside others.
 #
 # `--changed` is the inner loop: agents iterate with it and run ./scripts/check once, at the
-# end. Several full runs at once, one per parallel agent, load the machine until timing tests
-# fail, so the full suite belongs to whoever merges.
+# end. Several full runs at once, one per parallel agent, load the machine until timing-sensitive
+# tests fail, so the full suite belongs to whoever merges.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Replace the two lines below with the real commands, e.g.
-#   npm:    exec npx vitest run "$@"            --changed: npx vitest run --changed "${2:-HEAD}"
-#   pytest: exec uv run pytest "$@"             --changed: map each changed file to its test file
-#   go:     exec go test ./... "$@"             --changed: go test on the packages git diff names
-printf '\033[31m✗ no test command configured — run /scaffold (see docs/scaffold.md).\033[0m\n' >&2
-exit 1
+VITEST=node_modules/.bin/vitest
+if [ ! -x "$VITEST" ]; then
+  printf '\033[31m✗ dependencies missing — run ./scripts/setup.\033[0m\n' >&2
+  exit 1
+fi
+
+runner=("$VITEST" run)
+if [ -n "${TEST_LOW:-}" ]; then
+  runner=(nice -n 10 "$VITEST" run --maxWorkers=2)
+fi
+
+if [ "${1:-}" = "--changed" ]; then
+  exec "${runner[@]}" --changed "${2:-HEAD}" --passWithNoTests
+fi
+
+if [ $# -gt 0 ]; then
+  exec "${runner[@]}" "$@"
+fi
+
+# The suite's inputs are every file git would track except prose. Same hash as the last passing
+# run means the same result, so the run is skipped. Kept in node_modules/.cache, which a fresh
+# install clears, rather than tmp/, which belongs to the orchestrator.
+stamp=node_modules/.cache/web-audio-base/test-pass
+# A tracked file deleted in the working tree is still listed, so only files that exist are hashed.
+inputs=$(git ls-files --cached --others --exclude-standard \
+  | grep -v '\.md$' \
+  | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done \
+  | xargs -0 shasum \
+  | shasum | cut -d' ' -f1)
+
+if [ -z "${TEST_FORCE:-}" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$inputs" ]; then
+  echo "inputs unchanged since the last passing run — skipped (TEST_FORCE=1 to run anyway)"
+  exit 0
+fi
+
+"${runner[@]}"
+mkdir -p "$(dirname "$stamp")"
+printf '%s\n' "$inputs" >"$stamp"

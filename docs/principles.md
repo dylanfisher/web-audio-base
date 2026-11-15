@@ -11,7 +11,7 @@ number in a config file and in a Dockerfile, an enum in the API and a copy of it
 string in a test fixture and in the code it tests. Each duplicate is a future divergence with no
 error message.
 
-The test: *if this value changed, how many files would I have to edit?* If the answer is more than
+The test: _if this value changed, how many files would I have to edit?_ If the answer is more than
 one, it isn't a single source of truth yet.
 
 Searching before writing only helps when the author thinks to search. A check in `./scripts/check`
@@ -41,8 +41,8 @@ genuinely shared and which were incidental.
 The cost asymmetry matters: duplicated code is annoying and easy to fix later; a wrong abstraction
 is load-bearing and expensive to unwind. Prefer the annoying one.
 
-Exception: the single-source-of-truth rule outranks this. Duplicating *behavior* is tolerable;
-duplicating a *fact* is not.
+Exception: the single-source-of-truth rule outranks this. Duplicating _behavior_ is tolerable;
+duplicating a _fact_ is not.
 
 ## Smallest change that solves the problem
 
@@ -98,7 +98,7 @@ and write down only the conventions no tool can check.
 
 The known failure mode: every time an agent does something you dislike, you add a rule. A few
 hundred iterations later the file is an unmaintainable wall of special cases, and performance is
-*worse* than the short version — the important instructions are diluted by trivia.
+_worse_ than the short version — the important instructions are diluted by trivia.
 
 Before adding a rule, ask:
 

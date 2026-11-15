@@ -1,0 +1,18 @@
+/* `source("./")` scopes Tailwind's class scan to `src/`. Left to auto-detect, it scans the whole
+   repo, every `docs/*.md` becomes a watched dependency, and editing one full-reloads the page. */
+@import "tailwindcss" source("./");
+/* The custom variants (data-open, data-checked, …) and animation utilities that Base UI
+   components style against. Required by the base-lyra style in components.json. */
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "./ui/tokens.css";
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply overscroll-none bg-background text-foreground antialiased;
+  }
+}

@@ -1,39 +1,30 @@
 # AGENTS.md
 
-<!-- ══════════════════════════════════════════════════════════════
-     TEMPLATE — NOT YET INITIALIZED
-
-     Agent: if this block is still present, this repo was just cloned
-     from the starter and has not been set up. Do NOT infer the answers
-     by scanning the filesystem — run the interview in docs/scaffold.md
-     (or the /scaffold command) with the user, fill in every {{...}}
-     below, then delete this block.
-     ══════════════════════════════════════════════════════════════ -->
-
 Instructions for AI coding agents working in this repo. Humans: see [README.md](README.md).
 
 **Keep this file under 700 words.** Anything longer lives in `docs/` and is linked from here.
 
 ## Stack
 
-- **Language:** {{LANGUAGE + VERSION}}
-- **Package manager:** {{PACKAGE MANAGER}}
-- **Framework:** {{FRAMEWORK, or "none"}}
-- **Test framework:** {{TEST FRAMEWORK}}
-- **Layout:** {{where source lives, where tests live}} — tiers and search recipes: [docs/map.md](docs/map.md)
-- **Version:** [Semantic Versioning](https://semver.org), in `VERSION`. Bump rules: [docs/writing.md](docs/writing.md#versioning)
+- **Language:** TypeScript 7 (strict, the native compiler) on Node 26, pinned in `.nvmrc`
+- **Package manager:** pnpm 12
+- **Framework:** Vite 8, React 19, Tailwind 4, shadcn on Base UI, Zustand. Headless: no screens ship
+- **Tooling:** oxlint + oxfmt, Vitest (`*.test.ts` beside the source), jscpd, knip. No ESLint or Prettier
+- **Layout:** all source under `src/`. Tiers, roles and search recipes: [docs/map.md](docs/map.md)
+- **Version:** [Semantic Versioning](https://semver.org), in `package.json`. Bump rules: [docs/writing.md](docs/writing.md#versioning)
 - **Reference docs:** [docs/reference.md](docs/reference.md) says which local source answers which question. Check it before the web.
 
 ## Commands
 
-| Task | Command |
-|---|---|
-| Install / bootstrap | `./scripts/setup` |
-| Run locally | `./scripts/dev` |
-| Run tests | `./scripts/test` |
-| Run the tests for what you changed | `./scripts/test --changed` |
-| Bump the version | `./scripts/version <major\|minor\|patch>` |
-| **Full gate** | `./scripts/check` |
+| Task                               | Command                                                   |
+| ---------------------------------- | --------------------------------------------------------- |
+| Install / bootstrap                | `./scripts/setup`                                         |
+| Run locally                        | `./scripts/dev`                                           |
+| Run tests                          | `./scripts/test`                                          |
+| Run the tests for what you changed | `./scripts/test --changed`                                |
+| Find what exists                   | `./scripts/map`                                           |
+| Bump the version                   | `pnpm version <major\|minor\|patch> --no-git-tag-version` |
+| **Full gate**                      | `./scripts/check`                                         |
 
 `./scripts/check` is the gate — see Definition of done. Iterate with `./scripts/test --changed`; run `check` once, at the end. Work split across subagents follows [docs/agent-rules.md](docs/agent-rules.md).
 
@@ -43,7 +34,7 @@ Instructions for AI coding agents working in this repo. Humans: see [README.md](
 
 Non-negotiable, regardless of stack. Rationale: [docs/principles.md](docs/principles.md).
 
-1. **Single source of truth.** Every fact — a constant, type, config value, copy string — is defined once and imported. Never re-declare, never re-derive. **Search before you create** — [docs/map.md](docs/map.md) has the recipes.
+1. **Single source of truth.** Every fact — a constant, type, config value, copy string — is defined once and imported. Never re-declare, never re-derive. **Search before you create** — `./scripts/map` and [docs/map.md](docs/map.md) have the recipes.
 2. **Match the surrounding code.** Consistency beats personal preference. Read a neighboring file before writing a new one; map.md says which one is the neighbor.
 3. **DRY on the third occurrence, not the second.** Premature abstraction costs more than duplication.
 4. **Smallest change that solves the problem.** No drive-by refactors, renames, or reformatting outside the task.
@@ -55,19 +46,22 @@ Non-negotiable, regardless of stack. Rationale: [docs/principles.md](docs/princi
 
 ## Boundaries
 
-<!-- Highest-value section. Be specific about what must NOT be touched directly.
-     Delete these examples and replace with real ones. -->
-- {{e.g. Never edit `db/migrations/` by hand — run `<migration command>`.}}
-- {{e.g. `src/generated/` is generated — edit the schema, then regenerate.}}
+- **One signal chain.** Live playback and offline export build one graph through the same constructors, against `BaseAudioContext`. `scripts/arch` names each constructor's allowed callers.
+- **Every action is a JSON command** through `app`'s command union: serializable, logged, replayable, undoable. Only `app` writes `state`.
+- **Effects are registry entries**, one file each in `src/audio/effects/`. A rack on a source or the master holds _instances_ with opaque, durable, caller-supplied ids.
+- **No colour literal outside `src/ui/tokens.css`**; type is one `type-*` utility ([map.md](docs/map.md#naming)). `scripts/arch` enforces colour.
+- **Nothing per-frame goes through React state**: refs read by one RAF loop.
+- **Never kill a server you did not start.**
+- `src/ui/components/` is generated by `shadcn add`; don't hand-edit it.
 - **Commit locally; never push.** The owner pushes.
 - **Every commit bumps the version**, in that same commit — never a separate bump commit. [docs/writing.md](docs/writing.md#versioning) says by how much, and who bumps when subagents build.
 - **Pre-release:** breaking changes are fine. Stored data has one shape — no version fields, migrations, or compatibility shims; data that doesn't match is discarded. Delete this line at the first production release.
-- Never write, print, or `op read` a plaintext secret. `.env.example` holds `op://` references; they resolve via `op run` at runtime.
+- The app has no secrets. If one appears, stop and ask; never write, print, or `op read` one.
 
 ## Definition of done
 
-- `./scripts/check` passes clean.
+- `./scripts/check` passes clean. Read its output whole.
 - New behavior has a test that fails without the change.
-- No new dependencies, no new files outside the agreed layout, no TODOs left behind.
-- If a decision was non-obvious, record it in `docs/decisions/`.
+- No new dependencies, no new files outside the agreed layout or without a `@role` line, no TODOs left behind.
+- Every decided behavior and non-obvious choice is recorded in `docs/decisions/` ([map.md](docs/map.md#decision-records)).
 - Comments, docs, and commit messages follow [docs/writing.md](docs/writing.md).

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Check the commit title against docs/writing.md#commits: a Conventional Commit, an optional scope
+# that is a tier name from docs/map.md, lowercase after the colon, no trailing period, 72
+# characters at most. Git's own merge, revert, fixup and squash titles pass untouched.
+set -euo pipefail
+
+title=$(grep -v '^#' "$1" | head -n 1)
+
+case "$title" in
+  "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+types='feat|fix|refactor|perf|test|docs|build|chore'
+scopes='lib|audio|workers|state|app|ui'
+pattern="^($types)(\(($scopes)\))?!?: [a-z0-9\`].*[^.]$"
+
+fail() {
+  printf '\033[31m✗ commit title: %s\033[0m\n  %s\n  See docs/writing.md#commits.\n' "$1" "$title" >&2
+  exit 1
+}
+
+[ ${#title} -le 72 ] || fail "${#title} characters (72 at most)"
+[[ "$title" =~ $pattern ]] || fail "expected <type>(<scope>): <summary> — types: ${types//|/, }; scopes: ${scopes//|/, }"
