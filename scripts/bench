@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+// The pure-kernel bench: how long `src/lib`'s sample maths takes on realistic sources, in plain
+// Node, on demand.
+//
+//   ./scripts/bench               every kernel, at every size
+//   ./scripts/bench --runs 11     how many timed runs per case (default 7)
+//   ./scripts/bench --json        the records to stdout and nothing else, for piping
+//
+// This is never in ./scripts/check and never asserts: its numbers are wall-clock time on whatever
+// else the machine is doing, and a gate that turns red because a laptop was busy is a gate people
+// learn to rerun. Run it with nothing else loading the machine.
+//
+// Method, so a number here can be argued with: one untimed warm-up per case so the JIT has seen
+// the shapes, then `--runs` timed runs, reported as mean ± stdev with the min. A single run's
+// spread is wider than most of what is being measured.
+import { registerHooks } from "node:module";
+
+// `src/` imports its siblings without an extension, the way Vite resolves them, and Node's own
+// resolver does not. This adds `.ts` to a relative specifier that fails without it, which is the
+// whole difference, so the kernels priced here are the shipped files rather than copies of them.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (error.code !== "ERR_MODULE_NOT_FOUND" || !specifier.startsWith(".")) throw error;
+      return nextResolve(`${specifier}.ts`, context);
+    }
+  },
+});
+// After the hook, so these load through it: a static import is resolved before any line runs.
+const { fingerprint } = await import("../src/lib/fingerprint.ts");
+const { peakMagnitude, peaks } = await import("../src/lib/peaks.ts");
+const { mulberry32 } = await import("../src/lib/random.ts");
+const { GEN_KINDS, GEN_SECS, renderGen } = await import("../src/lib/waveform.ts");
+const { encodeWav } = await import("../src/lib/wav.ts");
+
+const args = process.argv.slice(2);
+const die = (message) => {
+  console.error(`bench: ${message}`);
+  process.exit(1);
+};
+const flag = (name) => {
+  const index = args.indexOf(name);
+  if (index === -1) return false;
+  args.splice(index, 1);
+  return true;
+};
+const json = flag("--json");
+const runsAt = args.indexOf("--runs");
+let RUNS = 7;
+if (runsAt !== -1) {
+  const [, value] = args.splice(runsAt, 2);
+  RUNS = Number(value);
+  if (!Number.isInteger(RUNS) || RUNS < 1) die("--runs needs a positive integer");
+}
+if (args.length > 0) die(`unknown argument: ${args[0]}`);
+
+const SAMPLE_RATE = 48_000;
+/**
+ * The bench's own figures for two sizes the app will ask for: the columns of a waveform overview
+ * and the samples a level meter reads per frame. Nothing in `src/` names either yet. When
+ * something does, import it here if it loads under plain Node, or restate it and say where it is.
+ */
+const PEAK_COLUMNS = 2048;
+const METER_WINDOW = 1024;
+
+/**
+ * A source with transients twice a second over a tonal bed and a noise floor. Silence would make
+ * every kernel look the same, and the fingerprint's click and silence passes only do their real
+ * work on a signal that has both edges and a floor.
+ */
+const source = (seconds, channels) => {
+  const frames = Math.round(seconds * SAMPLE_RATE);
+  const period = SAMPLE_RATE / 2;
+  const random = mulberry32(0x9e3779b9);
+  const noise = () => random() * 2 - 1;
+  return Array.from({ length: channels }, (_, channel) => {
+    const data = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      const since = i % period;
+      const hit = Math.exp(-since / 2_000) * noise();
+      const bed = 0.15 * Math.sin((2 * Math.PI * (110 + channel * 3) * i) / SAMPLE_RATE);
+      data[i] = hit * 0.8 + bed + noise() * 0.01;
+    }
+    return data;
+  });
+};
+
+const stats = (samples) => {
+  const mean = samples.reduce((sum, one) => sum + one, 0) / samples.length;
+  const variance = samples.reduce((sum, one) => sum + (one - mean) ** 2, 0) / samples.length;
+  return { mean, stdev: Math.sqrt(variance), min: Math.min(...samples) };
+};
+
+const time = (work) => {
+  const started = process.hrtime.bigint();
+  work();
+  return Number(process.hrtime.bigint() - started) / 1e6;
+};
+
+const records = [];
+/**
+ * `repeat` is how many calls one timed run makes, and the figures are per call. A kernel whose
+ * whole job is shorter than the clock prints as `0.0ms ± 0.0`, a row with no number in it. The
+ * meter window is the case: one call is a few microseconds, so it is timed a thousand at a time.
+ */
+const measure = (kernel, size, work, repeat = 1) => {
+  const round = () => {
+    for (let i = 0; i < repeat; i++) work();
+  };
+  round();
+  const samples = Array.from({ length: RUNS }, () => time(round) / repeat);
+  records.push({ kernel, size, runs: RUNS, ...stats(samples) });
+};
+
+// Three lengths: a loop, a track, and a long set's worth of one file, the last well past what
+// "multi-megabyte" means once bytes are decoded to float samples.
+const SIZES = [
+  { label: "30s stereo", seconds: 30 },
+  { label: "3min stereo", seconds: 180 },
+  { label: "10min stereo", seconds: 600 },
+];
+
+/**
+ * The cheapest scalar loop over every sample: one add, no call, no branch. This is what a kernel
+ * is competing with per sample, and it is NOT a physical floor: a kernel can come in under it when
+ * it does less per sample than an add and a bounds check. Read it as "the price of touching every
+ * sample one at a time".
+ */
+const scalarScan = (channels) => {
+  let total = 0;
+  for (const data of channels) {
+    for (let i = 0; i < data.length; i++) total += data[i];
+  }
+  return total;
+};
+
+/** One float per 64-byte cache line: every byte still streamed, a sixteenth of the samples touched. */
+const LINE_FLOATS = 16;
+
+/**
+ * What the same bytes cost when the per-sample work is taken away: the identical arrays, the
+ * identical line fills, one touch per line. The gap between this and the scalar scan is the part
+ * of a kernel that is instruction throughput rather than memory traffic, which is the only part a
+ * faster implementation (wider instructions, another language) could take away. A kernel near
+ * this number is memory-bound; one far above it has headroom, and then the question is whether
+ * the absolute milliseconds are worth the work.
+ */
+const streamScan = (channels) => {
+  let total = 0;
+  for (const data of channels) {
+    for (let i = 0; i < data.length; i += LINE_FLOATS) total += data[i];
+  }
+  return total;
+};
+
+for (const { label, seconds } of SIZES) {
+  const channels = source(seconds, 2);
+  const megabytes = ((channels.length * channels[0].length * 4) / 1_048_576).toFixed(0);
+  const size = `${label} — ${megabytes}MB decoded`;
+  measure("stream only (1 per line)", size, () => streamScan(channels));
+  measure("scalar scan (1 add/sample)", size, () => scalarScan(channels));
+  measure(`peaks ×${PEAK_COLUMNS}`, size, () => peaks(channels, PEAK_COLUMNS));
+  // The two an offline render pays: the fingerprint always, the wav only when one was asked for.
+  measure("fingerprint", size, () => fingerprint(channels, SAMPLE_RATE));
+  measure("encodeWav", size, () => encodeWav(channels, SAMPLE_RATE));
+}
+
+// Two kernels whose size is not a source's length, so each is priced at the one size the app asks
+// it for rather than at the three above.
+{
+  const window = new Float32Array(METER_WINDOW);
+  for (let i = 0; i < window.length; i++) window[i] = Math.sin(i / 7) * 0.9;
+  // The only kernel here on the frame deadline: once per meter per frame, for as long as it shows.
+  measure("peakMagnitude", `${METER_WINDOW}-sample meter window`, () => peakMagnitude(window), 1000);
+
+  // The generated sources, at the one length a load makes them: a load waits on exactly this.
+  // Every kind, off the one list the commands read, so a generator added there is priced here
+  // without anyone remembering to. Sweep is the dear one and silence the floor, and both only read
+  // that way with the whole list present.
+  for (const kind of GEN_KINDS) {
+    measure(`renderGen ${kind}`, `${GEN_SECS}s mono`, () =>
+      renderGen(kind, { secs: GEN_SECS, sampleRate: SAMPLE_RATE }),
+    );
+  }
+}
+
+if (json) {
+  console.log(JSON.stringify(records));
+} else {
+  console.log(`\n\x1b[1m▸ pure kernels, ${RUNS} timed runs each after one warm-up\x1b[0m\n`);
+  for (const record of records) {
+    const name = `${record.kernel} · ${record.size}`;
+    // Enough places that the smallest kernel still prints a number: one decimal reads a
+    // microsecond meter window as "0.0ms", which is a row that says nothing.
+    const places = record.mean < 1 ? 3 : 1;
+    const ms = (value) => value.toFixed(places);
+    const value = `${ms(record.mean)}ms ± ${ms(record.stdev)}  min ${ms(record.min)}ms`;
+    console.log(`  ${name.padEnd(58)} ${value}`);
+  }
+  console.log("\n  nothing here is asserted on: wall-clock numbers cannot decide a gate.\n");
+}
