@@ -33,7 +33,9 @@ if [ -n "$changed" ]; then
   # shellcheck disable=SC2086
   git archive HEAD $changed | tar -x -C "$tmp"
   sed '/"typeAware"/d' .oxlintrc.json >"$tmp/.oxlintrc.json"
-  ( cd "$tmp" && "$PWD/node_modules/.bin/oxlint" -c .oxlintrc.json src >"$tmp/base.txt" 2>&1 ) || true
+  # The binary's path is taken before the cd: inside the subshell $PWD is the scratch directory.
+  oxlint="$PWD/$BIN/oxlint"
+  ( cd "$tmp" && "$oxlint" -c .oxlintrc.json src >"$tmp/base.txt" 2>&1 ) || true
 fi
 
 # A warning's identity is its file, rule and message with the numbers taken out: the line it
