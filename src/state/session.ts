@@ -27,6 +27,7 @@ import { assertSourceRef, isBlobSource, type BlobId, type SourceRef } from "@/li
 
 import {
   assertSourceId,
+  sourceIdsOf,
   sourceIn,
   type SessionState,
   type SourceEntry,
@@ -167,9 +168,8 @@ export function sessionSnapshot(state: SessionState): Session {
   return {
     activeSource: state.activeSource,
     sourceList: state.sourceList.map((entry) => ({ id: entry.id, name: entry.name })),
-    sources: fromIds(
-      state.sourceList.map(({ id }) => id),
-      (id) => sourceSnapshot(sourceIn(state.sources, id)),
+    sources: fromIds(sourceIdsOf(state.sourceList), (id) =>
+      sourceSnapshot(sourceIn(state.sources, id)),
     ),
     master: { effects: state.master.effects.map(effectSnapshot) },
   };

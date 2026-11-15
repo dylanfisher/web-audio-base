@@ -340,7 +340,7 @@ export function createAudioEngine(
       renderLoad = null;
     },
     bufferBytes: () => decodes.bytesHeld(),
-    prepareRestore: (session, read) => prepare(session, read),
+    prepareRestore: prepare,
     armAutomation: () => {
       for (const held of voices.values()) held.armAutomation();
       master.effects.armAutomation();
