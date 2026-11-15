@@ -8,6 +8,7 @@ import type { EffectInstanceId } from "@/audio/effects/contract";
 import type { EffectId } from "@/audio/effects/registry";
 import type { ParamId } from "@/audio/params";
 import type { StopReason } from "@/audio/sourceReport";
+import type { AutomationPoint, LaneBounds } from "@/lib/automation";
 import type { RackId, SourceId } from "@/state/store";
 
 export type EventBody =
@@ -36,6 +37,23 @@ export type EventBody =
       instance?: EffectInstanceId;
       param: ParamId;
       value: number;
+    }
+  // The lane as it was held, normalized: empty for one cleared.
+  | {
+      t: "automation.changed";
+      source: RackId;
+      instance?: EffectInstanceId;
+      param: ParamId;
+      points: AutomationPoint[];
+    }
+  // The window as it was held, ordered and clamped, or null for none. Its own event because it is
+  // written apart from the lane.
+  | {
+      t: "automation.bounds.changed";
+      source: RackId;
+      instance?: EffectInstanceId;
+      param: ParamId;
+      bounds: LaneBounds | null;
     }
   // Every rack event names the instance that moved and what it is an instance of, because two
   // instances can be the same effect (0003).

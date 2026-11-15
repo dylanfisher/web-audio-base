@@ -21,6 +21,7 @@ import {
   type SourceId,
 } from "@/state/store";
 
+import { rebaseLane, setAutomation, setLaneBounds, setSpan } from "./automationEdit";
 import type { Command } from "./commands";
 import {
   addEffect,
@@ -32,6 +33,8 @@ import {
 } from "./effects";
 import { audio, refuseUnloaded } from "./refusals";
 import type { Runtime } from "./runtime";
+// The one dispatch reaches every subject's reducers, one import each: the count is the subjects.
+// oxlint-disable-next-line import/max-dependencies
 import { assertDurableEdit, isDurableEdit, isRackAddressed } from "./wire";
 
 /**
@@ -150,6 +153,8 @@ function setParam(cmd: Extract<Command, { t: "param.set" }>, rt: Runtime): void 
     );
   }
   rt.engine?.setParam(cmd.source, target.instance, target.param, value);
+  // A lane on this value keeps its shape and re-bases onto the value the knob was left at.
+  rebaseLane(rt, cmd.source, target, value);
   rt.bus.emit({
     t: "param.changed",
     source: cmd.source,
@@ -240,6 +245,15 @@ export function execute(cmd: Command, rt: Runtime): void {
       return;
     case "param.set":
       setParam(cmd, rt);
+      return;
+    case "automation.set":
+      setAutomation(cmd, rt);
+      return;
+    case "automation.span":
+      setSpan(cmd, rt);
+      return;
+    case "automation.bounds":
+      setLaneBounds(cmd, rt);
       return;
     case "effect.add":
       addEffect(cmd, rt);

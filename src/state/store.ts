@@ -3,7 +3,10 @@
  * @instead The durable shape and its validator → src/state/session.ts. Changing the store from
  *   anywhere but src/app → send a command and subscribe.
  */
-import { SOURCE_PARAM_DEFAULTS } from "@/audio/params";
+import type { EffectInstanceId } from "@/audio/effects/contract";
+import { MASTER_HOLDS_NO_PARAMS } from "@/audio/masterEffects";
+import { SOURCE_PARAM_DEFAULTS, type ParamId } from "@/audio/params";
+import type { AutomationLane } from "@/lib/automation";
 import { assertDurableText } from "@/lib/guards";
 import { createStore } from "zustand/vanilla";
 
@@ -94,6 +97,27 @@ export function rackIn(state: SessionState, rack: RackId): RackHeld {
   if (rack === null) return { effects: state.master.effects, owner: null };
   const owner = sourceIn(state.sources, rack);
   return { effects: owner.effects, owner };
+}
+
+/**
+ * The lane a (rack, instance, parameter) holds, or undefined: the one lane lookup, because a value
+ * and its lane belong to the pair rather than to the parameter alone (0003). Naming the master
+ * with no instance, or an instance the rack does not hold, is a caller that skipped its guard.
+ */
+export function laneIn(
+  held: RackHeld,
+  instance: EffectInstanceId | null,
+  param: ParamId,
+): AutomationLane | undefined {
+  if (instance === null) {
+    if (held.owner === null) throw new TypeError(MASTER_HOLDS_NO_PARAMS);
+    const own: Partial<Record<string, AutomationLane>> = held.owner.automation;
+    return own[param];
+  }
+  const entry = held.effects.find((current) => current.id === instance);
+  if (entry === undefined) throw new TypeError(`rack holds no instance ${instance}`);
+  const own: Partial<Record<string, AutomationLane>> = entry.automation;
+  return own[param];
 }
 
 const defaultSource = (): SourceState => ({

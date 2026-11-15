@@ -22,6 +22,7 @@ export const silentEngine = (overrides: Partial<Engine> = {}): Engine => ({
   planned: () => false,
   setMuted: () => {},
   setParam: () => {},
+  setAutomation: () => {},
   addEffect: () => 0,
   setEffectBypass: () => {},
   removeEffect: () => {},

@@ -7,6 +7,7 @@
 import type { EffectInstanceId } from "@/audio/effects/contract";
 import type { EffectId } from "@/audio/effects/registry";
 import type { ParamId } from "@/audio/params";
+import type { AutomationPoint, LaneBounds } from "@/lib/automation";
 import type { SourceRef } from "@/lib/source";
 import type { RackId, SourceId } from "@/state/store";
 
@@ -34,6 +35,33 @@ export type DurableEditCommand =
   // rack address, null for the master, which holds no parameter of its own, so a null address
   // with no instance is refused on the log.
   | { t: "param.set"; source: RackId; instance?: EffectInstanceId; param: ParamId; value: number }
+  // A whole lane at once, gesture-relative, normalized on arrival; empty clears it (0005).
+  | {
+      t: "automation.set";
+      source: RackId;
+      instance?: EffectInstanceId;
+      param: ParamId;
+      points: AutomationPoint[];
+    }
+  // The length the lane repeats on, rewritten after the fact: the shape is kept and every
+  // point's time is scaled onto this span, so a lane is sped up without being performed again.
+  // One command per drag, never one per pointer move.
+  | {
+      t: "automation.span";
+      source: RackId;
+      instance?: EffectInstanceId;
+      param: ParamId;
+      span: number;
+    }
+  // The floor and ceiling the lane is played inside, or null for its parameter's whole range.
+  // Beside the lane rather than in it, and gone with it.
+  | {
+      t: "automation.bounds";
+      source: RackId;
+      instance?: EffectInstanceId;
+      param: ParamId;
+      bounds: LaneBounds | null;
+    }
   // Adding names the instance id it creates, so a file can add two trims and then address each
   // by the id it wrote (0003, 0008).
   | { t: "effect.add"; source: RackId; id: EffectInstanceId; effect: EffectId }

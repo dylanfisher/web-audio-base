@@ -187,6 +187,10 @@ export function createAudioEngine(
       if (source === null) master.effects.setParam(onMaster(instance), param, value);
       else voice(source).setParam(instance, param, value);
     },
+    setAutomation: (source, instance, param, lane, base) => {
+      if (source === null) master.effects.setAutomation(onMaster(instance), param, lane, base);
+      else voice(source).setAutomation(instance, param, lane, base);
+    },
     addEffect: (source, instance, effect, values) =>
       rackAt(source).addEffect(instance, effect, values),
     setEffectBypass: (source, instance, bypassed) => {

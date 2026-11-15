@@ -7,7 +7,8 @@
 import type { MasterPeek } from "@/audio/context";
 import type { EffectInstanceId } from "@/audio/effects/contract";
 import type { EffectId } from "@/audio/effects/registry";
-import type { EffectParamValues, ParamId } from "@/audio/params";
+import type { AutomationParamId, EffectParamValues, ParamId } from "@/audio/params";
+import type { AutomationPoint } from "@/lib/automation";
 import type { SourcePeek } from "@/audio/sourcePeek";
 import type { BlobId, GenSource } from "@/lib/source";
 import type { RackId, SourceId } from "@/state/store";
@@ -54,6 +55,18 @@ export type Engine = {
   // bus and reached the way a voice is (0004).
   /** A move, made now. A source's own parameter names no instance; the master has none. */
   setParam(source: RackId, instance: EffectInstanceId | null, param: ParamId, value: number): void;
+  /**
+   * Hold a lane at an address, or drop it when `lane` is empty, against `base`, the manual value
+   * it hands back to. `lane` is the gesture as the graph plays it, already read through its
+   * window; the holder's clock decides where each cycle lands (0005).
+   */
+  setAutomation(
+    source: RackId,
+    instance: EffectInstanceId | null,
+    param: AutomationParamId,
+    lane: readonly AutomationPoint[],
+    base: number,
+  ): void;
   /** Build an instance onto the end of a rack, at `values`; answers the slot it landed in. */
   addEffect(
     source: RackId,
