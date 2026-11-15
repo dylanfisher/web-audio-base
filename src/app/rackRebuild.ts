@@ -1,14 +1,21 @@
 /**
  * @role A rack emptied and built again from the session's own entries: the walk `session.silence`
- *   makes over every rack there is, because fresh nodes are what a tail cannot survive.
+ *   makes over every rack there is, because fresh nodes are what a tail cannot survive, and the
+ *   one a restore makes over the master, where a rack that already matches is left standing.
  * @instead The host that holds the racks and decides when to call this → src/app/engine.ts. What
  *   a rack rewire does to the graph → src/audio/effects/rack.ts.
  */
 import type { EffectInstanceId } from "@/audio/effects/contract";
 import type { MasterEffects } from "@/audio/masterEffects";
-import { effectAutomationParamIds, paramIn, PARAMS } from "@/audio/params";
+import { effectAutomationParamIds, paramIn, PARAMS, SOURCE_PARAM_IDS } from "@/audio/params";
+import type { SourceVoice } from "@/audio/sourceVoice";
 import { playedLane } from "@/lib/automation";
-import type { SessionEffect } from "@/state/session";
+import {
+  effectSnapshot,
+  SOURCE_AUTOMATION_PARAM_IDS,
+  type SessionEffect,
+  type SessionSource,
+} from "@/state/session";
 import { sourceIn, type SessionState, type SourceId } from "@/state/store";
 
 /**
@@ -73,4 +80,54 @@ export function silenceRacks(
     );
   }
   rebuildRack(master, master.held(), state.master.effects);
+}
+
+/**
+ * Whether two racks are the same rack, through the one durable projection: a rack state has
+ * exactly one JSON, which history's own comparison rests on (0009, 0010).
+ */
+const sameRack = (held: readonly SessionEffect[], wanted: readonly SessionEffect[]): boolean =>
+  JSON.stringify(held.map((entry) => effectSnapshot(entry))) ===
+  JSON.stringify(wanted.map((entry) => effectSnapshot(entry)));
+
+/**
+ * The master rack rebuilt to be exactly what a restored session holds, and left standing where it
+ * already is, which is most restores. A checkpoint is the whole session, so an undo of a knob on
+ * one source reaches this too; a voice is prepared beside the live one and swapped, but there is
+ * one master bus, so this comparison stands in for that (0004, 0010). `held` is what the session
+ * holds there now.
+ */
+export function restoreMaster(
+  master: RackBuilder & { held(): EffectInstanceId[] },
+  held: readonly SessionEffect[],
+  effects: readonly SessionEffect[],
+): void {
+  if (sameRack(held, effects)) return;
+  rebuildRack(master, master.held(), effects);
+}
+
+/**
+ * A fresh voice made to hold one stored source, after its sound: its values, then its rack's
+ * instances and their bypass, then every lane read through its window, then its mute. The order
+ * restoration's commands use (src/app/restore.ts), so a prepared graph and a replayed one agree.
+ */
+export function restoreVoice(
+  voice: Pick<
+    SourceVoice,
+    "setParam" | "addEffect" | "setEffectBypass" | "setAutomation" | "setMuted"
+  >,
+  stored: SessionSource,
+): void {
+  for (const param of SOURCE_PARAM_IDS) voice.setParam(null, param, stored.params[param]);
+  // Each instance carries its own values, so two trims build as two different trims (0003).
+  for (const entry of stored.effects) voice.addEffect(entry.id, entry.effect, entry.params);
+  for (const entry of stored.effects) if (entry.bypassed) voice.setEffectBypass(entry.id, true);
+  for (const param of SOURCE_AUTOMATION_PARAM_IDS) {
+    const lane = stored.automation[param];
+    if (lane === undefined) continue;
+    const played = playedLane(lane, PARAMS[param], stored.laneBounds[param]);
+    voice.setAutomation(null, param, played, stored.params[param]);
+  }
+  for (const entry of stored.effects) armInstanceLanes(voice, entry);
+  if (stored.muted) voice.setMuted(true);
 }

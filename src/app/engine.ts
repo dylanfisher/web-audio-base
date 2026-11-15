@@ -18,12 +18,22 @@ import { createSourceVoice } from "@/audio/source";
 import type { SourceVoice } from "@/audio/sourceVoice";
 import { MASTER_HOLDS_NO_PARAMS } from "@/audio/masterEffects";
 import { SOURCE_REPORTER } from "@/audio/worklet";
-import { patchSource, type RackId, type SourceId, type SessionStore } from "@/state/store";
-
-import type { Emit, Engine } from "./audioEngine";
+import { fromIds } from "@/lib/records";
+import { isBlobSource, type SourceRef } from "@/lib/source";
 // The host composes the graph's owners below it, one import each: the count is how many there are.
 // oxlint-disable-next-line import/max-dependencies
-import { silenceRacks, type RackBuilder } from "./rackRebuild";
+import type { Session } from "@/state/session";
+import {
+  patchSource,
+  sourceIdsOf,
+  sourceIn,
+  type RackId,
+  type SourceId,
+  type SessionStore,
+} from "@/state/store";
+
+import type { BlobReader, Emit, Engine, PreparedRestore } from "./audioEngine";
+import { restoreMaster, restoreVoice, silenceRacks, type RackBuilder } from "./rackRebuild";
 
 /**
  * A decoded buffer, refused when it holds no frames. Accepting one would hand a voice a buffer
@@ -85,6 +95,9 @@ export function createAudioEngine(
     (buffer) => buffer.length * buffer.numberOfChannels * 4,
   );
 
+  /** The one source whose voice is being torn down under a restart, or null. */
+  let restarting: SourceId | null = null;
+
   /** One source's voice, its reports named as the events they are. The only mapping there is. */
   const newVoice = (source: SourceId): SourceVoice => {
     const reporter = new AudioWorkletNode(ctx, SOURCE_REPORTER);
@@ -97,6 +110,9 @@ export function createAudioEngine(
         emit({ t: "source.started", source, offset }, at);
       },
       stopped: (reason, held) => {
+        // A voice torn down under a source the caller plays again at once is the stop half of a
+        // restart, and a restart is not a stop (0006).
+        if (restarting === source) return;
         patchSource(store, source, { playing: false, paused: held });
         emit({ t: "source.stopped", source, reason });
       },
@@ -140,6 +156,95 @@ export function createAudioEngine(
     void resume().catch((error: unknown) => {
       emit({ t: "error", detail: `audio could not start: ${String(error)}` });
     });
+  };
+
+  /**
+   * The buffer one stored ref names: a tone rendered on the spot, or a blob through the cache, so
+   * a session whose audio is already decoded (every undo) decodes nothing again and reads nothing.
+   */
+  const bufferOf = (ref: SourceRef, read: BlobReader): Promise<AudioBuffer> => {
+    if (!isBlobSource(ref)) return Promise.resolve(framed(renderGenBuffer(ctx, ref)));
+    return decodes.get(ref.blobId, async () => {
+      const bytes = await read(ref.blobId);
+      if (bytes === null) throw new Error(`missing blob: ${ref.blobId}`);
+      return bytes;
+    });
+  };
+
+  /**
+   * Every live voice torn down and the prepared ones put in their place, then the master rack
+   * rebuilt in place where it differs: there is one master bus, so it cannot be prepared beside.
+   */
+  const swapIn = (
+    next: ReadonlyMap<SourceId, SourceVoice>,
+    session: Session,
+    carried: ReadonlySet<SourceId>,
+  ): void => {
+    try {
+      for (const [source, current] of voices) {
+        restarting = carried.has(source) ? source : null;
+        current.dispose();
+      }
+    } finally {
+      // Cleared however the loop ends, so one throwing dispose does not silence that source's
+      // real stops for the life of the host.
+      restarting = null;
+    }
+    voices.clear();
+    for (const [source, prepared] of next) voices.set(source, prepared);
+    restoreMaster(master.effects, store.getState().master.effects, session.master.effects);
+  };
+
+  /**
+   * The replacement graph: each source's sound, then the rest of it in the order restoration's
+   * commands use (`restoreVoice`). Every voice it builds is committed together or released
+   * together.
+   */
+  const prepare = async (session: Session, read: BlobReader): Promise<PreparedRestore> => {
+    const ids = sourceIdsOf(session.sourceList);
+    const next = new Map<SourceId, SourceVoice>();
+    const durations = fromIds(ids, () => 0);
+    const preparedIn = (source: SourceId): SourceVoice => {
+      const found = next.get(source);
+      if (found === undefined) throw new Error(`no prepared voice for source ${source}`);
+      return found;
+    };
+    const release = (): void => {
+      for (const prepared of next.values()) prepared.dispose();
+      next.clear();
+    };
+    try {
+      for (const source of ids) next.set(source, newVoice(source));
+      for (const source of ids) {
+        const stored = sourceIn(session.sources, source);
+        // Serial, which bounds memory while two graphs hold audio.
+        // oxlint-disable-next-line no-await-in-loop
+        const buffer = stored.source === null ? null : await bufferOf(stored.source, read);
+        const prepared = preparedIn(source);
+        if (buffer !== null) {
+          prepared.load(buffer);
+          durations[source] = buffer.duration;
+        }
+        restoreVoice(prepared, stored);
+      }
+    } catch (error) {
+      release();
+      throw error;
+    }
+    let settled = false;
+    return {
+      durations,
+      commit: (carried = new Set()) => {
+        if (settled) throw new Error("prepared session is already settled");
+        settled = true;
+        swapIn(next, session, carried);
+      },
+      discard: () => {
+        if (settled) return;
+        settled = true;
+        release();
+      },
+    };
   };
 
   return {
@@ -235,5 +340,6 @@ export function createAudioEngine(
       renderLoad = null;
     },
     bufferBytes: () => decodes.bytesHeld(),
+    prepareRestore: (session, read) => prepare(session, read),
   };
 }

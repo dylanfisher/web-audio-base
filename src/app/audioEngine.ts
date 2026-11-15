@@ -11,6 +11,7 @@ import type { AutomationParamId, EffectParamValues, ParamId } from "@/audio/para
 import type { AutomationPoint } from "@/lib/automation";
 import type { SourcePeek } from "@/audio/sourcePeek";
 import type { BlobId, GenSource } from "@/lib/source";
+import type { Session } from "@/state/session";
 import type { RackId, SourceId } from "@/state/store";
 
 import type { EventBody } from "./events";
@@ -105,4 +106,27 @@ export type Engine = {
   measureRenderLoad(enabled: boolean): void;
   /** What the decoded buffers held weigh, in bytes: they live outside the JS heap. */
   bufferBytes(): number;
+  /**
+   * Build a whole replacement graph for `session` beside the live one, which it does not touch.
+   * `read` is asked only for a blob this host has not decoded, so an undo over audio already
+   * held reads nothing from storage (0010).
+   */
+  prepareRestore(session: Session, read: BlobReader): Promise<PreparedRestore>;
+};
+
+/** One stored blob's bytes, fresh for this caller (a decode detaches them), or null for none. */
+export type BlobReader = (id: BlobId) => Promise<ArrayBuffer | null>;
+
+export type PreparedRestore = {
+  /** Seconds of audio each source of the session now holds; 0 for one that holds nothing. */
+  durations: Record<SourceId, number>;
+  /**
+   * Swap the prepared graph in: everything was built and decoded before this. `restarting` names
+   * the sources the caller is about to play again on the far side: tearing down their old voice
+   * is the stop half of a restart, which reports nothing (0006). Every other voice that was
+   * sounding stops and says so. The store is the caller's to replace.
+   */
+  commit(restarting?: ReadonlySet<SourceId>): void;
+  /** Release a prepared graph nobody will commit. Nothing after a commit. */
+  discard(): void;
 };

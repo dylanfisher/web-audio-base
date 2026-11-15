@@ -96,7 +96,8 @@ export function sessionBlobIds(session: Session): Set<BlobId> {
   return ids;
 }
 
-const SOURCE_AUTOMATION_PARAM_IDS = AUTOMATION_PARAM_IDS.filter(
+/** The source's own parameters that take a lane, in declared order. */
+export const SOURCE_AUTOMATION_PARAM_IDS = AUTOMATION_PARAM_IDS.filter(
   (id): id is SourceAutomationParamId => isSourceParam(id),
 );
 
@@ -132,7 +133,7 @@ function lanesProjection<Id extends ParamId>(
 }
 
 /** One rack entry, durable: its identity, what it is, its bypass, values, lanes and windows. */
-const effectSnapshot = (entry: SessionEffect): SessionEffect => ({
+export const effectSnapshot = (entry: SessionEffect): SessionEffect => ({
   id: entry.id,
   effect: entry.effect,
   bypassed: entry.bypassed,

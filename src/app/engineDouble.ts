@@ -5,7 +5,9 @@
  * @instead The real host → src/app/engine.ts. Nothing in production imports this file: it exists
  *   so a method added to `Engine` costs one edit here instead of one per test that names it.
  */
+import { fromIds } from "@/lib/records";
 import { GEN_SECS } from "@/lib/waveform";
+import { sourceIdsOf, sourceIn } from "@/state/store";
 
 import type { Engine } from "./audioEngine";
 
@@ -35,5 +37,14 @@ export const silentEngine = (overrides: Partial<Engine> = {}): Engine => ({
   renderLoad: () => null,
   measureRenderLoad: () => {},
   bufferBytes: () => 0,
+  // Every source the session plays measures the generated length, whatever it names.
+  prepareRestore: (session) =>
+    Promise.resolve({
+      durations: fromIds(sourceIdsOf(session.sourceList), (id) =>
+        sourceIn(session.sources, id).source === null ? 0 : GEN_SECS,
+      ),
+      commit: () => {},
+      discard: () => {},
+    }),
   ...overrides,
 });

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionEffect } from "@/state/session";
 import { addSource, createSessionStore, patchRack } from "@/state/store";
 
-import { rebuildRack, silenceRacks, type RackBuilder } from "./rackRebuild";
+import { rebuildRack, restoreMaster, silenceRacks, type RackBuilder } from "./rackRebuild";
 
 const trim = (id: string, over: Partial<SessionEffect> = {}): SessionEffect => ({
   id,
@@ -104,5 +104,37 @@ describe("every rack silenced", () => {
 
     expect(calls).toEqual(["a:remove:x", "a:add:x:trim", "master:remove:m", "master:add:m:trim"]);
     expect(JSON.stringify(store.getState())).toBe(before);
+  });
+});
+
+describe("the master rack under a restored session", () => {
+  it("builds the instances the session holds, then their bypass, then their lanes", () => {
+    const calls: string[] = [];
+    const rack = fakeRack("m", calls);
+    restoreMaster(rack, [], [trim("one"), trim("two", { bypassed: true })]);
+    expect(calls).toEqual(["m:add:one:trim", "m:add:two:trim", "m:bypass:two:true"]);
+  });
+
+  /**
+   * A checkpoint is the whole session, so an undo of a knob on one source reaches this too. There
+   * is one master bus, so nothing can be prepared beside it, and a rebuild that ran anyway would
+   * cut a master tail on an edit that had nothing to do with it.
+   */
+  it("leaves a rack that is already what the session says exactly where it stands", () => {
+    const calls: string[] = [];
+    const rack = fakeRack("m", calls, ["one", "two"]);
+    restoreMaster(
+      rack,
+      [trim("one"), trim("two", { bypassed: true })],
+      [trim("one"), trim("two", { bypassed: true })],
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("rebuilds it whole where one value differs, because a rack is compared as one shape", () => {
+    const calls: string[] = [];
+    const rack = fakeRack("m", calls, ["one"]);
+    restoreMaster(rack, [trim("one")], [trim("one", { params: { "trim.gain": 0.9 } })]);
+    expect(calls).toEqual(["m:remove:one", "m:add:one:trim"]);
   });
 });
