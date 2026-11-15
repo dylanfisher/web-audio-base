@@ -112,22 +112,22 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
 
 ## Phase 4 — history and persistence
 
-- [ ] **4a** — `app/history` (`SessionHistory` of whole-session checkpoints, cap 100, gesture
+- [x] **4a** (`57a30ab`) — `app/history` (`SessionHistory` of whole-session checkpoints, cap 100, gesture
       coalescing, lazy take; `gestureOf` without player/sequence), `app/restore` (STAGES rebuilt
       from scratch: load, params, rack; master rack; activate). Tests: historyLedger, restore.
       **Record 0010**: history is bounded session checkpoints restored through the graph and never
       stored, and a gesture is one entry (mulch 0021, 0067, 0304, 0308, 0405).
-- [ ] **4b** — history in the facade: `history.undo/redo/group`, `gesture.end`,
+- [x] **4b** (`9f440e7`) — history in the facade: `history.undo/redo/group`, `gesture.end`,
       `restorePositions` (undo keeps playing sources playing). Tests: history. 0010 governs.
-- [ ] **4c** — `state/repository` (database `web-audio-base`; `sessions` and `blobs` stores; GC
+- [x] **4c** (`c451743`) — `state/repository` (database `web-audio-base`; `sessions` and `blobs` stores; GC
       with history's retained blobs), autosave, hydration through `restoreInto`, `session.save`,
       discard with `session.discarded`. Tests: repository (fake IndexedDB), persistence. **Record
       0011**: blobs are the bytes imported, stored apart from the session and decoded once (mulch
       0017, 0032, 0043, 0047).
-- [ ] **4d** — portable archive: `lib/sessionArchive` keyed on `sources`, `session.import` staged
+- [x] **4d** (`5095faa`) — portable archive: `lib/sessionArchive` keyed on `sources`, `session.import` staged
       and validated, `exportSession`/`ingestSession` on the facade. Tests: archive round trip,
       portable. **Record 0012**: the portable session is a strict native container (mulch 0020).
-- [ ] **4e** — `source.duplicate`, `effect.duplicate`, `effect.move`, replayed through restore.
+- [x] **4e** (`ba649f9`) — `source.duplicate`, `effect.duplicate`, `effect.move`, replayed through restore.
       Tests: effectDuplicate and the duplicate cases. 0003 and 0010 govern.
 
 ## Phase 5 — render, export and the harness
@@ -229,3 +229,25 @@ Deferred, not planned: `scripts/measure`, which returns when a clone has a UI bu
   - 4d and 5b need `SessionSnapshot` (session plus blobs). 5b adds
     `AudioEngine = Engine & {syncReports, armAutomation}` and awaits `loadWorklets` offline.
   - Review nits left open: 0009 doesn't say whether `laneBounds` must sit on a parameter's step.
+- 2026-11-15: owner checked phase 3 by hand: "the browser run and sine tone worked".
+- 2026-11-15: owner on 4c and 4d: a replay that fails during hydration, "Log it, restore the
+  rest"; the archive file extension, "Leave undecided" (each clone picks its own with its picker).
+- 2026-11-15: phase 4 merged. The first review failed 4b: a successful group bumped every load
+  epoch and silently dropped unrelated blob loads; only a rollback overtakes now, and a second
+  review passed. The fixes also keep ingested-but-unnamed blobs from GC, log an overtaken undo,
+  redo or import, block autosave after a failed hydrate, and retry a failed save. Storage moved
+  out of the facade into `src/app/persistence.ts`; `createInstrument(clock, makeEngine?,
+  {wall?, repository?})`. `restoreInto` is not ported: hydration replays `restorationCommands`.
+  Check by hand, in `./scripts/dev`:
+  - `await base.ready`, `id = await base.ingest(file)` with a real .wav, `source.add`, then
+    `source.load` with `ref:{blobId:id}`; after a click `source.play` sounds the file. Reload:
+    `base.probe().sources.a.source.blobId === id`, and DevTools shows `web-audio-base` with
+    `sessions` and `blobs`.
+  - `f = await base.exportSession("t.wab")`; in a cleared site, `h = await base.ingestSession(f)`,
+    `base.send({t:"session.import", archive:h})`, and the source plays.
+    For later briefs:
+  - 5b: expose `snapshot()` (internal in persistence.ts) for `SessionSnapshot`; an offline build
+    from a session can reuse `restoreVoice` (rackRebuild.ts).
+  - 5a and 5e: `bootInstrument` takes an `IDBFactory`; each smoke page clears `web-audio-base` or
+    uses a fresh profile. `execute` may return a promise: wait on `ready` or an event.
+  - `facade.ts` is 499 lines of an 800 cap; add phase 5's surface in its own modules.
