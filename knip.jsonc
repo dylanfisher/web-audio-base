@@ -1,8 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  // The smoke's browser half is loaded by scripts/smoke, which has no extension, so knip cannot
-  // read it. Its root module stands in for it, and every scenario is reached from there.
-  "entry": ["scripts/smoke.d/browser.js"],
+  // The scripts that load these have no extension, so knip cannot read them: the smoke's browser
+  // half (every scenario is reached from its root module), the profiler's comparison, and the hook
+  // that loads src/ into Node.
+  "entry": ["scripts/smoke.d/browser.js", "scripts/profile.d/trend.js", "scripts/resolveSrc.js"],
   // Installed ahead of their first import so a clone starts with the stack decided. Delete a
   // name from this list the day something in src/ imports it.
   "ignoreDependencies": [

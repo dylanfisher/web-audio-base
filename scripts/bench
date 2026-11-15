@@ -13,21 +13,9 @@
 // Method, so a number here can be argued with: one untimed warm-up per case so the JIT has seen
 // the shapes, then `--runs` timed runs, reported as mean ± stdev with the min. A single run's
 // spread is wider than most of what is being measured.
-import { registerHooks } from "node:module";
+// src/ is loaded through the shared resolve hook, so the kernels priced here are the shipped files.
+import "./resolveSrc.js";
 
-// `src/` imports its siblings without an extension, the way Vite resolves them, and Node's own
-// resolver does not. This adds `.ts` to a relative specifier that fails without it, which is the
-// whole difference, so the kernels priced here are the shipped files rather than copies of them.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (error.code !== "ERR_MODULE_NOT_FOUND" || !specifier.startsWith(".")) throw error;
-      return nextResolve(`${specifier}.ts`, context);
-    }
-  },
-});
 // After the hook, so these load through it: a static import is resolved before any line runs.
 const { fingerprint } = await import("../src/lib/fingerprint.ts");
 const { peakMagnitude, peaks } = await import("../src/lib/peaks.ts");
