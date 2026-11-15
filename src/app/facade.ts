@@ -41,7 +41,7 @@ import { restoredSessionState } from "./restore";
 import { playingPositions } from "./restorePositions";
 import type { Runtime } from "./runtime";
 import { BYTES_PER_MB, HEAP_READ_INTERVAL_MS, heapMb, type Stats } from "./stats";
-import { assertGroupedEdits, isDurableEdit } from "./wire";
+import { assertGroupedEdits, expandsIntoGroup, isDurableEdit } from "./wire";
 
 export { HEAP_READ_INTERVAL_MS };
 
@@ -355,7 +355,7 @@ export function createInstrument(
       const after = (): void | Promise<void> => run(cmd);
       return gate.then(after, after);
     }
-    if (cmd.t === "history.group") return closeBehind(Promise.resolve(execute(cmd, runtime)));
+    if (expandsIntoGroup(cmd)) return closeBehind(Promise.resolve(execute(cmd, runtime)));
     // An import re-roots history rather than entering it.
     if (!isDurableEdit(cmd) || cmd.t === "session.import") return execute(cmd, runtime);
     intent++;

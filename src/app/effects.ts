@@ -27,6 +27,10 @@ import {
 
 import type { Command } from "./commands";
 import { rackSaid } from "./refusals";
+import { rackRestorationCommands } from "./restore";
+// A copy and a move are built through the restoration order, which is one more import than the
+// rewires alone needed.
+// oxlint-disable-next-line import/max-dependencies
 import type { Runtime } from "./runtime";
 
 /** One instance rewritten in place, leaving every other entry's identity untouched. */
@@ -180,6 +184,84 @@ export function removeEffect(cmd: Extract<Command, { t: "effect.remove" }>, rt: 
     effect: rack.entry.effect,
     index: rack.index,
   });
+}
+
+/**
+ * One instance again, under the id the command gives, right after the one it copies, holding
+ * everything it holds. It arrives through the one restoration order, as one entry: a copy is not
+ * a second way to build an instance (0003, 0010).
+ */
+export function duplicateEffect(
+  cmd: Extract<Command, { t: "effect.duplicate" }>,
+  rt: Runtime,
+): Promise<void> | undefined {
+  const rack = rackOf(cmd, rt);
+  if (rack === null) return undefined;
+  // Refused here rather than by the `effect.add` inside the group, which would report the clash
+  // while the values behind it rewrote the instance already under that id.
+  if (rack.held.effects.some((entry) => entry.id === cmd.id)) {
+    rt.bus.emit({ t: "error", detail: `effect.duplicate: instance already held: ${cmd.id}` });
+    return undefined;
+  }
+  const { entry, index } = rack;
+  return (async () => {
+    await rt.historyGroup([
+      ...rackRestorationCommands(cmd.source, [{ ...entry, id: cmd.id }]),
+      // Last, because `effect.add` appends: it has only ever meant "at the end".
+      { t: "effect.reorder", source: cmd.source, instance: cmd.id, index: index + 1 },
+    ]);
+    rt.bus.emit({
+      t: "effect.duplicated",
+      source: cmd.source,
+      instance: cmd.instance,
+      to: cmd.id,
+      effect: entry.effect,
+    });
+  })();
+}
+
+/**
+ * One instance carried whole out of one rack and into another, its id with it: a removal and an
+ * arrival through the one restoration order, as one entry, so an undo puts it back. Into the rack
+ * it is in is `effect.reorder`, and two commands that reorder is one too many.
+ */
+export function moveEffect(
+  cmd: Extract<Command, { t: "effect.move" }>,
+  rt: Runtime,
+): Promise<void> | undefined {
+  if (cmd.from === cmd.to)
+    throw new TypeError("effect.move: a move inside one rack is effect.reorder");
+  // Both racks resolved before anything moves, so naming a source nobody added throws first.
+  const state = rt.store.getState();
+  const to = rackIn(state, cmd.to);
+  const rack = rackOf({ source: cmd.from, instance: cmd.instance }, rt);
+  if (rack === null) return undefined;
+  // An id is unique inside one rack only, so the rack it is going to may hold one by that name.
+  if (to.effects.some((held) => held.id === cmd.instance)) {
+    rt.bus.emit({
+      t: "error",
+      detail: `${rackSaid(cmd.to)}: instance already held: ${cmd.instance}`,
+    });
+    return undefined;
+  }
+  // Read against the rack it joins before it joins, which the arrival makes one longer.
+  const index = clamp(cmd.index, 0, to.effects.length);
+  const { entry } = rack;
+  return (async () => {
+    await rt.historyGroup([
+      { t: "effect.remove", source: cmd.from, instance: cmd.instance },
+      ...rackRestorationCommands(cmd.to, [entry]),
+      { t: "effect.reorder", source: cmd.to, instance: cmd.instance, index },
+    ]);
+    rt.bus.emit({
+      t: "effect.moved",
+      from: cmd.from,
+      to: cmd.to,
+      instance: cmd.instance,
+      effect: entry.effect,
+      index,
+    });
+  })();
 }
 
 export function reorderEffect(cmd: Extract<Command, { t: "effect.reorder" }>, rt: Runtime): void {

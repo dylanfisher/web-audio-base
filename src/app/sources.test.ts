@@ -226,3 +226,97 @@ describe("mute and name", () => {
     expect(instrument.probe().sourceList[1]?.name).toBe("Low end");
   });
 });
+
+/** Enough microtask turns for a group to run and record. */
+const turns = async (): Promise<void> => {
+  for (let remaining = 20; remaining > 0; remaining--) {
+    // oxlint-disable-next-line no-await-in-loop
+    await Promise.resolve();
+  }
+};
+
+/** Source `b` dressed with everything durable a source holds, between `a` and `c`. */
+const dressed = () => {
+  const instrument = holding(["a", "b", "c"]);
+  const commands: Command[] = [
+    { t: "param.set", source: "b", param: "source.gain", value: 0.5 },
+    { t: "effect.add", source: "b", id: "t", effect: "trim" },
+    { t: "param.set", source: "b", instance: "t", param: "trim.gain", value: 1.5 },
+    {
+      t: "automation.set",
+      source: "b",
+      param: "source.gain",
+      points: [
+        { at: 0, value: 0.25 },
+        { at: 1, value: 1 },
+      ],
+    },
+    { t: "source.mute", source: "b", muted: true },
+    { t: "gesture.end" },
+  ];
+  for (const cmd of commands) instrument.send(cmd);
+  return instrument;
+};
+
+// Each case keeps one whole copy visible, from the original to what the undo leaves.
+// oxlint-disable-next-line max-lines-per-function
+describe("source.duplicate", () => {
+  it("copies everything durable a source holds onto the id and name it is given, where it says", async () => {
+    const instrument = dressed();
+    instrument.send({ t: "source.duplicate", source: "b", to: "b2", index: 2, name: "Copy" });
+    await turns();
+    const probe = instrument.probe();
+    expect(sourceIdsOf(probe.sourceList)).toEqual(["a", "b", "b2", "c"]);
+    expect(probe.sourceList[2]?.name).toBe("Copy");
+    const session = sessionSnapshot(probe);
+    // Instance ids are unique inside one rack only, so the copy's rack keeps them (0003).
+    expect(session.sources.b2).toEqual(session.sources.b);
+    expect(validateSession(session)).toBe(session);
+    expect(instrument.ring().at(-1)).toMatchObject({
+      t: "source.duplicated",
+      source: "b",
+      to: "b2",
+    });
+  });
+
+  it("copies no transport: the copy arrives stopped and the original is not active", async () => {
+    const instrument = dressed();
+    instrument.send({ t: "source.duplicate", source: "b", to: "b2", index: 3, name: "Copy" });
+    await turns();
+    expect(instrument.probe().activeSource).toBe("a");
+    expect(instrument.probe().sources.b2).toMatchObject({ playing: false, paused: null });
+  });
+
+  it("takes the whole copy back on one undo", async () => {
+    const instrument = dressed();
+    instrument.send({ t: "source.duplicate", source: "b", to: "b2", index: 0, name: "Copy" });
+    await turns();
+    instrument.send({ t: "history.undo" });
+    await turns();
+    expect(sourceIdsOf(instrument.probe().sourceList)).toEqual(["a", "b", "c"]);
+  });
+
+  it("refuses an id the session already holds, and copies nothing", async () => {
+    const instrument = dressed();
+    instrument.send({ t: "source.duplicate", source: "b", to: "a", index: 0, name: "Copy" });
+    await turns();
+    expect(sourceIdsOf(instrument.probe().sourceList)).toEqual(["a", "b", "c"]);
+    expect(instrument.ring().at(-1)).toMatchObject({
+      t: "error",
+      detail: "source.duplicate: source already exists: a",
+    });
+  });
+
+  it("refuses a malformed copy at the door", () => {
+    const instrument = dressed();
+    for (const json of [
+      '{"t":"source.duplicate","source":"b","to":"","index":0,"name":"Copy"}',
+      '{"t":"source.duplicate","source":"b","to":"b2","index":0.5,"name":"Copy"}',
+      '{"t":"source.duplicate","source":"b","to":"b2","index":0}',
+    ]) {
+      expect(() => {
+        instrument.send(wire(json));
+      }).toThrow(/source\.duplicate/u);
+    }
+  });
+});
