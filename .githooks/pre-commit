@@ -15,7 +15,7 @@ if [ -z "$staged" ]; then
 fi
 if [ "$staged" = "$before" ]; then
   printf '\033[31m✗ the version is still %s. Bump it in this commit:\033[0m\n' "$before" >&2
-  printf '  pnpm version <major|minor|patch> --no-git-tag-version && git add package.json\n' >&2
+  printf '  pnpm version <major|minor|patch> --no-git-tag-version --no-git-checks && git add package.json\n' >&2
   printf '  The commit type decides the level: docs/writing.md#versioning.\n' >&2
   exit 1
 fi

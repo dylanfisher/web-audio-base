@@ -16,15 +16,15 @@ Instructions for AI coding agents working in this repo. Humans: see [README.md](
 
 ## Commands
 
-| Task                               | Command                                                   |
-| ---------------------------------- | --------------------------------------------------------- |
-| Install / bootstrap                | `./scripts/setup`                                         |
-| Run locally                        | `./scripts/dev`                                           |
-| Run tests                          | `./scripts/test`                                          |
-| Run the tests for what you changed | `./scripts/test --changed`                                |
-| Find what exists                   | `./scripts/map`                                           |
-| Bump the version                   | `pnpm version <major\|minor\|patch> --no-git-tag-version` |
-| **Full gate**                      | `./scripts/check`                                         |
+| Task                               | Command                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| Install / bootstrap                | `./scripts/setup`                                                         |
+| Run locally                        | `./scripts/dev`                                                           |
+| Run tests                          | `./scripts/test`                                                          |
+| Run the tests for what you changed | `./scripts/test --changed`                                                |
+| Find what exists                   | `./scripts/map`                                                           |
+| Bump the version                   | `pnpm version <major\|minor\|patch> --no-git-tag-version --no-git-checks` |
+| **Full gate**                      | `./scripts/check`                                                         |
 
 `./scripts/check` is the gate — see Definition of done. Iterate with `./scripts/test --changed`; run `check` once, at the end. Work split across subagents follows [docs/agent-rules.md](docs/agent-rules.md).
 

@@ -1,0 +1,179 @@
+# Plan: port mulch's foundation
+
+The port of `~/projects/mulch`'s foundation into this repo, as decided in
+[0001](decisions/0001-stack-and-the-mulch-port.md). Run under
+[agent-rules.md](agent-rules.md): one orchestrating session, up to three builders at once in
+worktrees, a fresh reviewer per build, the orchestrator merges with the bump and runs the gate.
+
+## How to run it
+
+- **"run step 2b"** builds one step. **"run phase 2"** builds a phase's steps in order, running
+  the ones marked _parallel_ at the same time.
+- A step is done when it is merged on `main` and `./scripts/check` is green. The orchestrator
+  writes the merge sha beside it and logs owner feedback in the Log, dated.
+- **Stop** and ask the owner when a step needs a product decision this plan doesn't settle, when
+  a review fails twice for the same cause, or when a mulch behavior can't be ported without
+  dragging in something this plan drops.
+
+## Standing rules for every step
+
+- **Port by reading mulch, never by copying a file whole.** Each step names its mulch files. Read
+  them, carry over what the step keeps, and write the file fresh with its `@role` line. A comment
+  that cites a mulch decision cites the base record that replaces it, or nothing.
+- **Vocabulary:** deck → source, `DeckId` → `SourceId`, `deck.*` commands → `source.*`,
+  `RackId = SourceId | null` (null is the master). No yard, emoji, loop, clip, player, sequence,
+  ground, sync, growth, drift, look, moire, lull or picture fields survive anywhere.
+- **Dropped everywhere:** decks as such, loops, crop, flatten, clips, the mulcher/player, BPM
+  analysis, the visualizer and every canvas, every concrete mulch effect and worklet, the
+  automator, lull holds, the render PNG, mulch's UI copy files.
+- **Each step writes the decision record it is assigned**, distilled from the mulch records it
+  names, and cites their mulch numbers. As long as the decision is, and not a line longer.
+- When a step makes something in `knip.jsonc`'s ignore list imported, it deletes that entry.
+- Builders on two or more files run on Opus; reviewers, fixes and searches on the Sonnet default.
+
+## Phase 1 — pure lib (no context, no state)
+
+- [ ] **1a** _parallel_ — lib leaves: `guards`, `range`, `records`, `channels`, `random`
+      (mulberry32), `crc32`, `settle` (SETTLE_FLOOR_SECS, rackSettleSecs), `audioFile`, `source`
+      (BlobId, import-id minting, `SourceRef = {blobId} | {gen}`), `waveform` (generated test tones),
+      and `progress` (RenderProgress and renderRate, lifted out of mulch's `copy.ts`). Tests ported
+      with each. No record.
+- [ ] **1b** _parallel_ — lib render maths: `wav`, `fade`, `fingerprint`, `peaks` (peaks,
+      peakMagnitude, rmsMagnitude, crestFactor; no spectral functions), `automation` (lanes and
+      `normalizeAutomationLane`). Tests ported. No record.
+- [ ] **1c** — `scripts/closures` wired into `./scripts/check` as its own step, and
+      `scripts/bench` trimmed to the fingerprint, peaks, encodeWav and generated-tone kernels (never
+      in the gate). Depends on 1b. No record.
+
+## Phase 2 — the audio graph
+
+- [ ] **2a** — `audio/ramp`, `audio/transport` (no MAX_PLAYER_STEPS), `audio/effects/contract`
+      (ParamSpec without `beat`/`seeded`; EffectInstance input/output/setParam/endGesture/
+      automationTarget/meter/dispose; Effect id/label/params/build/settle; no width or icon),
+      `effects/rackFake`, `effects/trim` (one GainNode, `trim.gain` 0–2, default 1, a linear lane,
+      label "Trim"), `effects/registry` (`EFFECTS = [trimEffect]`, the derived id unions,
+      `validateEffects` minus drift/look/presence). **Record 0002**: an effect is a registry entry
+      (mulch 0011, 0016, 0049, 0239).
+- [ ] **2b** — `audio/params` (`SOURCE_PARAMS`: `source.gain` 0–1.5 default 1 with a lane;
+      `PARAMS` composition, unique ids and lane labels, `paramKey`, `paramReachable`,
+      `effectParamDefaults` without seeding) and `effects/rack` (add takes the plugin object,
+      rewire-or-restore, bypass drops edges only, permutation-checked reorder, rebuild owed to the
+      gesture end). Port the rack.test rewiring matrix; rebuild and meter paths use throwaway plugins
+      defined in the test. **Record 0003**: one declaration per parameter, one value per
+      (instance, parameter), racks hold instances (mulch 0023, 0030, 0065, 0090, 0102, 0104, 0203's
+      lesson: type-only imports).
+- [ ] **2c** — `audio/chain` (`buildSourceChain`: rack → gain → mute → destination, analyser
+      above the mute; effects are pre-fader), one shared lane clock (from mulch `deckLanes` and
+      `masterEffects`, which duplicate it), `masterEffects`, `context` (`createLiveContext`,
+      `createMasterBus`: master rack → sum → limiter → tanh clip; meter before the limiter;
+      `MasterPeek` is left/right/level), and `scripts/arch` GRAPH_CALLERS for `createMasterBus`,
+      `buildSourceChain` and `createEffectRack`. **Record 0004**: one signal chain for live and
+      offline (mulch 0011, 0320, 0321, 0386). **Record 0005**: automation lanes run on one shared
+      clock, freeze at a halt and are armed by the offline pump (mulch 0022, 0024, 0035, 0040,
+      0071, 0079).
+- [ ] **2d** — `worklet` + `worklet.test`, one worklet: the started/ended reporter (mulch
+      `loop-reporter.js` without cycle counting), `sourceReporter`, `sourceReport` (StopReason
+      ended/command/paused), `sourceVoice` contract, `sourcePeek` (refilled, never cleared), a fresh
+      `source.ts` (~200 lines; borrow mulch `deck.ts`'s LOOKAHEAD start, halt(reason) and lane
+      hold/release), `sourceDouble`/`sourceHarness`, `decodeCache` (LRU, one decode in flight;
+      `lib/mp4` sniff included). GRAPH_CALLERS gains `createSourceVoice`. **Record 0006**: the audio
+      thread alone reports a start, and a restart is not a stop (mulch 0011, 0032, 0052, 0088).
+
+## Phase 3 — the headless app
+
+- [ ] **3a** _parallel with 2c–2d_ — `app/clock`, `app/bus` (seq/at/wall stamps, 4096 ring),
+      `app/events` and `app/commands` skeletons (`error`, `xrun`; the `{at?, cmd}` envelope),
+      `app/queue`, `app/wire` (`COMMAND_HISTORY` exhaustive over the union, `satisfies`), `stats`.
+      Tests: clock, bus, queue. **Record 0007**: every action is a JSON command, `app` is the only
+      writer, the bus ring is the log, reads are probe/peek (mulch 0009, 0014, 0060, 0063, 0070).
+- [ ] **3b** — `state/session` (the proposed base Session: activeSource, sourceList
+      `{id, name}`, sources `{params, effects, source}`, master `{effects}`; SessionEffect
+      `{id, effect, bypassed, params, automation}`; `exactKeys` strictness; `sessionBlobIds`;
+      `validateSession`) and `state/store` (zustand/vanilla; source helpers; `patchSource`,
+      `patchRack`, add/remove/reorder/activate, `replaceSession`, `SessionReader`). No spent-id
+      list: ids are opaque and caller-supplied. **Record 0008**: a source id is opaque, durable and
+      caller-supplied, and the session's list is the only registry (mulch 0019, 0029; replaces
+      0082). **Record 0009**: the stored session is this build's shape or it is discarded (mulch
+      0017, 0026, 0043).
+- [ ] **3c** — `app/execute` (one exhaustive switch; the source door check), `refusals`,
+      `runtime` (no render host, no verifyRestorable), `facade` (send/probe/stats/on/ring/pump) with
+      the engine null. Commands: `source.add/remove/reorder/activate/mute/rename`. Tests: sources
+      (from mulch `decks.test`), facade. No record; 0007 governs.
+- [ ] **3d** — `app/audioEngine` (the Engine contract without loop/player/sync/ground/growth
+      methods), `engineDouble`, `engine` (about half of mulch's), `boot`, and `main.tsx` building
+      the instrument and attaching `window.base` behind `window.__BASE_DRIVE__` or DEV. Commands:
+      `source.load` (blob or tone), `play`, `play.toggle`, `pause`, `stop`, `seek`;
+      `session.rewind`. Tests: engine (trimmed), boot. 0006 governs.
+- [ ] **3e** — racks through commands: `param.set` via `targetOf`, `effect.add/remove/reorder/
+  bypass` on any source and the master, `rackRebuild`, `session.silence`, `rackProbe`. Tests:
+      effects, effectMaster, rackRebuild. 0003 and 0004 govern.
+- [ ] **3f** — automation commands (`automation.set/span/bounds`, mulch `automationEdit` without
+      `drawn`). Tests: automation (trimmed). 0005 governs.
+
+## Phase 4 — history and persistence
+
+- [ ] **4a** — `app/history` (`SessionHistory` of whole-session checkpoints, cap 100, gesture
+      coalescing, lazy take; `gestureOf` without player/sequence), `app/restore` (STAGES rebuilt
+      from scratch: load, params, rack; master rack; activate). Tests: historyLedger, restore.
+      **Record 0010**: history is bounded session checkpoints restored through the graph and never
+      stored, and a gesture is one entry (mulch 0021, 0067, 0304, 0308, 0405).
+- [ ] **4b** — history in the facade: `history.undo/redo/group`, `gesture.end`,
+      `restorePositions` (undo keeps playing sources playing). Tests: history. 0010 governs.
+- [ ] **4c** — `state/repository` (database `web-audio-base`; `sessions` and `blobs` stores; GC
+      with history's retained blobs), autosave, hydration through `restoreInto`, `session.save`,
+      discard with `session.discarded`. Tests: repository (fake IndexedDB), persistence. **Record
+      0011**: blobs are the bytes imported, stored apart from the session and decoded once (mulch
+      0017, 0032, 0043, 0047).
+- [ ] **4d** — portable archive: `lib/sessionArchive` keyed on `sources`, `session.import` staged
+      and validated, `exportSession`/`ingestSession` on the facade. Tests: archive round trip,
+      portable. **Record 0012**: the portable session is a strict native container (mulch 0020).
+- [ ] **4e** — `source.duplicate`, `effect.duplicate`, `effect.move`, replayed through restore.
+      Tests: effectDuplicate and the duplicate cases. 0003 and 0010 govern.
+
+## Phase 5 — render, export and the harness
+
+- [ ] **5a** — `scripts/drive` (`window.base`, `__BASE_DRIVE__`; `{"peek": source | null}`;
+      page-only `--shot`), `scripts/smoke` Node half (no-attach, stalled deadline, a param fixture,
+      a source load/play/stop/ended fixture), wired into `./scripts/check` as a `drive` step skipped
+      when `CI` is set. The `.oxlintrc.json` override for `scripts/smoke.d/**` returns. **Record
+      0013**: the harness is a pipe with a deadline, and assertions live in smoke (mulch 0010, 0012,
+      0036, 0376, 0380).
+- [ ] **5b** — `app/render` (RenderSpec, 48 kHz stereo, suspend/pump/resume on quantum
+      boundaries, serial decode, release through `source.remove`, no PNG), `render` on
+      `window.base`, `drive --render`, a render-smoke fixture with a blessed golden. Tests: render.
+      **Record 0014**: offline render is the same instrument on its own context, and it is checked
+      by fingerprint, never by hash (mulch 0013, 0068, 0071, 0099, 0112's `fromSecs`).
+- [ ] **5c** — `scripts/smoke.d` infrastructure (harness, page, audioDevice, browser with lanes
+      and a facade-only prelude: no file input), then `parity` (every 16-bit sample of the WAV
+      against the rendered samples). 0013 and 0014 govern.
+- [ ] **5d** — `app/exportAudio` (settle bound from the audio tier, a play per loaded source),
+      `lib/exportName` without yard fields, `exportAudio` and `exportName` on `window.base`, and the
+      `exportAudio` and `exportRelease` scenarios. Tests: exportAudio (trimmed), exportName.
+      **Record 0015**: an export is a take of the whole session, warmed up to the settle point, with
+      its rate measured (mulch 0077, 0216, 0227, 0239, 0315).
+- [ ] **5e** _parallel with 5f_ — generalized render scenarios: two sources summing into the
+      master (from `renderDecks`), `renderTone`, the master-bus half of `renderMaster`,
+      `renderLanes`, `leaks` (source add/remove), `save` and `reload`. 0014 governs.
+- [ ] **5f** _parallel with 5e_ — the encode worker: `workers/wav` encoding through
+      `app/workerPort`, constructed inline at its call site, used by render and export. New work, not
+      a port. **Record 0016**: WAV encoding runs off the main thread (mulch 0354's port shape).
+- [ ] **5g** — `scripts/profile` (trimmed: sources loaded through the facade, churn on sources and
+      the trim effect), `profile.d/trend.js`, `.githooks/pre-push` (`BASE_NO_PROFILE`; always exits
+      0). Runs alone. **Record 0017**: the gate asserts counts and the profiler measures against its
+      own history (mulch 0050, 0051).
+
+## Phase 6 — close out
+
+- [ ] **6a** — README gains "Extending": add an effect, add a command, add a source parameter,
+      each pointing at its record. `./scripts/map` reads clean, `knip.jsonc` lists only what is still
+      unimported, and `/code-review` and `/simplify` run over the whole port, with fixes in their own
+      commits.
+
+Deferred, not planned: `scripts/measure`, which returns when a clone has a UI budget to measure.
+
+## Log
+
+- 2026-11-15: plan written from four surveys of mulch (app, state, audio, render/harness). Owner
+  decisions: automation lanes kept on one shared clock; sources are an opaque id and a name
+  playing a blob or a generated tone; session archive, duplicate/move and an encode worker in;
+  measure deferred; Phosphor stays installed for later, and effects carry no icon or width.

@@ -76,7 +76,7 @@ Refs 0004
 ## Versioning
 
 [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. The version lives in
-`package.json`, and changes only through `pnpm version <major|minor|patch> --no-git-tag-version`,
+`package.json`, and changes only through `pnpm version <major|minor|patch> --no-git-tag-version --no-git-checks`,
 which AGENTS.md's Commands table names. `.githooks/pre-commit` refuses a commit on `main` that
 leaves it unchanged.
 
