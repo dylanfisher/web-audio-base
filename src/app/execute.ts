@@ -6,7 +6,7 @@
  */
 import { PARAMS } from "@/audio/params";
 import { finite } from "@/lib/guards";
-import { clamp, snapToStep } from "@/lib/range";
+import { clamp, fitToRange } from "@/lib/range";
 import { isBlobSource } from "@/lib/source";
 import { sessionSnapshot } from "@/state/session";
 import {
@@ -203,10 +203,7 @@ function setParam(cmd: Extract<Command, { t: "param.set" }>, rt: Runtime): void 
   const target = targetOf(cmd, rt);
   if (target === null) return;
   const spec = PARAMS[target.param];
-  const value =
-    spec.step === undefined
-      ? clamp(cmd.value, spec.min, spec.max)
-      : snapToStep(cmd.value, spec.min, spec.max, spec.step);
+  const value = fitToRange(cmd.value, spec);
   if (target.instance === null) {
     const { source, owner, param } = target;
     patchSource(rt.store, source, { params: { ...owner.params, [param]: value } });

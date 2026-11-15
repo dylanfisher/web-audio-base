@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clamp, denormalize, normalize, snapToStep } from "./range";
+import { clamp, denormalize, fitToRange, normalize, snapToStep } from "./range";
 
 describe("clamp", () => {
   it("passes a value already inside the range through", () => {
@@ -67,5 +67,14 @@ describe("snapToStep", () => {
 
   it("treats a non-positive step as continuous", () => {
     expect(snapToStep(0.1234, 0, 1, 0)).toBe(0.1234);
+  });
+});
+
+describe("fitToRange", () => {
+  it("clamps a range with no step, and snaps one with a step before clamping", () => {
+    expect(fitToRange(0.5334, { min: 0, max: 1 })).toBe(0.5334);
+    expect(fitToRange(7, { min: 0, max: 1 })).toBe(1);
+    expect(fitToRange(0.5334, { min: 0, max: 1, step: 0.05 })).toBe(0.55);
+    expect(fitToRange(-2, { min: 0, max: 1, step: 0.05 })).toBe(0);
   });
 });
