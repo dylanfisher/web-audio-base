@@ -1,0 +1,480 @@
+#!/usr/bin/env node
+// The harness transport: boot the app headless, feed it commands, stream back events. JSONL in,
+// JSONL out. The app tier is the API and this is only the pipe: it knows nothing about sources or
+// effects, and every assertion lives in ./scripts/smoke (0013).
+//
+//   ./scripts/drive fixtures/param-smoke.jsonl    run a command file, stream events
+//   echo '{"t":"source.add",...}' | ./scripts/drive
+//   ./scripts/drive --repl                        interactive: one command per line
+//
+// A line is a bare command ({"t":...}) or an envelope ({"at":2,"cmd":{...}}). {"probe":true}
+// prints the whole state as {"probe":...}, and one is printed after the last command too.
+// {"peek":"a"} prints that source's per-frame read as {"peek":...}, and {"peek":null} the master
+// rack's. Events go to stdout, one JSON line each; diagnostics go to stderr.
+//
+// `at` is seconds on the instrument's clock, whose epoch is the page's: ctx.currentTime, which
+// starts when the page creates its context and stands still while that context is suspended.
+// Whoever writes a fixture cannot know that epoch, so two forms resolve against it here, at send
+// time:
+//
+//   {"after":0.25,"cmd":{...}}  an envelope scheduled 0.25s from now, so a slow build cannot make
+//                               a fixture's schedule arrive already overdue
+//   {"wait":1}                  send nothing; block until the instrument's clock has advanced 1s
+//
+// Both are the transport translating a hand-written script into wire envelopes. The instrument
+// never sees `after` or `wait`.
+//
+// The page: a preview server already on 4173 is reused only when it serves this checkout's build
+// byte for byte; otherwise drive serves dist/ itself on a port of its own and stops it on exit.
+// dist/ is rebuilt only when src/ is newer.
+//   --fresh   rebuild unconditionally, for when the build is what you distrust
+//   --dev     drive a running dev server instead (start one with ./scripts/dev)
+//   --url U   drive an explicit URL, with no server management at all
+//   --shot D  after the last command, write a screenshot of the whole page into directory D
+//   --expect-no-attach   boot WITHOUT the drive flag and fail if window.base exists: the negative
+//                        half of the attach contract, run by ./scripts/smoke
+//
+// Nothing here may hang. Every run carries a deadline and dies at it naming the stage it was
+// stuck in (--deadline SECS to move it, 0 or --repl to remove it).
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+import { chromium } from "playwright";
+
+// The machine's fault is declared once, beside the smoke that reads the same flag and prints the
+// same sentence (0013). It is the only thing this transport takes from there.
+import {
+  AUDIO_DEVICE_ERROR,
+  audioDeviceGone,
+  clockIsStopped,
+  clockReading,
+} from "./smoke.d/audioDevice.js";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+const args = process.argv.slice(2);
+const flag = (name) => {
+  const i = args.indexOf(name);
+  if (i === -1) return false;
+  args.splice(i, 1);
+  return true;
+};
+const option = (name) => {
+  const i = args.indexOf(name);
+  if (i === -1) return undefined;
+  const [, value] = args.splice(i, 2);
+  if (value === undefined) die(`${name} needs a value`);
+  return value;
+};
+const die = (message) => {
+  console.error(`drive: ${message}`);
+  process.exit(1);
+};
+const note = (message) => console.error(`drive: ${message}`);
+const sleep = (ms) => new Promise((slept) => setTimeout(slept, ms));
+
+const repl = flag("--repl");
+const fresh = flag("--fresh");
+const dev = flag("--dev");
+const expectNoAttach = flag("--expect-no-attach");
+const deadlineOption = option("--deadline");
+const urlOption = option("--url");
+const shotDir = option("--shot");
+
+const files = args.filter((a) => !a.startsWith("-"));
+const unknown = args.find((a) => a.startsWith("-"));
+if (unknown) die(`unknown flag: ${unknown}`);
+if (dev && expectNoAttach) die("--expect-no-attach tests the preview build; dev attaches by design");
+if (dev && urlOption !== undefined) die("--dev and --url both name the page; give one");
+if (shotDir !== undefined && expectNoAttach) die("--expect-no-attach boots no instrument to photograph");
+
+// ---- the deadline: nothing here may hang, so everything here fails by a clock ----
+
+/** Generous against a cold build, far under the patience of whoever is waiting on it. */
+const DEFAULT_DEADLINE_SECS = 180;
+const deadlineSecs = deadlineOption === undefined ? DEFAULT_DEADLINE_SECS : Number(deadlineOption);
+if (!(deadlineSecs >= 0)) die(`--deadline needs a number of seconds: ${deadlineOption}`);
+
+let server;
+let browser;
+/** What a hang would be a hang in. Written at every step that can block, read only below. */
+let stage = "starting up";
+const during = (what) => {
+  stage = what;
+};
+
+// A repl waits on a person by design and is the one thing here that may sit idle.
+if (deadlineSecs > 0 && !repl) {
+  setTimeout(() => {
+    console.error(`drive: gave up after ${deadlineSecs}s while ${stage} — --deadline SECS waits longer`);
+    // Bounded on purpose: something is already stuck, so the tidying must not be what hangs.
+    void Promise.race([
+      Promise.all([browser?.close(), server?.close()]).catch(() => {}),
+      sleep(2_000),
+    ]).then(() => process.exit(1));
+  }, deadlineSecs * 1_000).unref();
+}
+
+// ---- the page to drive: reuse a server only when it serves this build ----
+
+const BUILT = join(ROOT, "dist/index.html");
+
+/**
+ * Whether a URL serves exactly this checkout's build. The built index.html names its bundles by
+ * content hash, so the same bytes are the same build. A title sniff would accept another
+ * checkout's preview (a worktree beside this one, or the owner's own), and a gate run against it
+ * would pass on code it never loaded.
+ */
+async function servesThisBuild(url) {
+  if (!existsSync(BUILT)) return false;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(400) });
+    return res.ok && (await res.text()) === readFileSync(BUILT, "utf8");
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a URL serves this app at all: the dev server's page has no build to compare. */
+async function servesTheApp(url) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(400) });
+    return res.ok && (await res.text()).includes("<title>web-audio-base</title>");
+  } catch {
+    return false;
+  }
+}
+
+/** Newest mtime under the paths that shape the build: about a hundred stats, run per invocation. */
+function newestSource() {
+  const newest = (path) => {
+    const stat = statSync(path);
+    if (!stat.isDirectory()) return stat.mtimeMs;
+    return Math.max(stat.mtimeMs, ...readdirSync(path).map((entry) => newest(join(path, entry))));
+  };
+  return Math.max(
+    ...["src", "index.html", "vite.config.ts", "package.json", "pnpm-lock.yaml"]
+      .map((p) => join(ROOT, p))
+      .filter((p) => existsSync(p))
+      .map(newest),
+  );
+}
+
+let url = urlOption;
+if (url === undefined && dev) {
+  url = "http://localhost:5173/";
+  if (!(await servesTheApp(url))) die("--dev needs a running dev server: start one with ./scripts/dev");
+}
+if (url === undefined) {
+  // The build decision comes first and stands alone: a reused server serves dist/ off disk, so a
+  // rebuild refreshes what it serves too, and the byte comparison below is against the new one.
+  if (fresh || !existsSync(BUILT) || statSync(BUILT).mtimeMs < newestSource()) {
+    note("building (src is newer than dist; skipped when neither changed)…");
+    during("building the app");
+    const { build } = await import("vite");
+    await build({ root: ROOT, logLevel: "warn" });
+  }
+  const running = "http://localhost:4173/";
+  during("checking the preview server on 4173");
+  if (await servesThisBuild(running)) {
+    url = running;
+    note(`reusing the preview server at ${running}`);
+  } else {
+    during("starting a preview server");
+    const vite = await import("vite");
+    // vite.preview() adds a stdin "end" listener that closes the server and exits, meant for its
+    // CLI. Here drive reads stdin to EOF, and that exit would race the final probe line. Drive owns
+    // stdin and this server's lifetime, so the listener vite just added comes off.
+    const priorEndListeners = new Set(process.stdin.listeners("end"));
+    server = await vite.preview({ root: ROOT, preview: { port: 0 }, logLevel: "warn" });
+    for (const listener of process.stdin.listeners("end")) {
+      if (!priorEndListeners.has(listener)) process.stdin.off("end", listener);
+    }
+    url = server.resolvedUrls?.local[0] ?? die("vite preview reported no local URL");
+  }
+}
+
+// ---- the browser ----
+
+during("launching headless Chromium");
+browser = await chromium.launch({
+  args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"],
+});
+// A new page is a new browser context, so its storage starts empty: the instrument hydrates
+// nothing, and no run reads a session another left behind.
+const page = await browser.newPage();
+page.on("pageerror", (error) => note(`page error: ${error.message}`));
+// When the machine's audio device goes away, Chromium says so once and the context's clock simply
+// stops. Remember it, so a wait on the clock names the machine rather than timing out on a page
+// that looks idle.
+let audioDeviceLost = false;
+let deviceReportedLost;
+/** Settles the moment Chromium says so, so a wait on the clock can stop being a wait. */
+const deviceLost = new Promise((reported) => {
+  deviceReportedLost = reported;
+});
+page.on("console", (message) => {
+  if (message.type() !== "error") return;
+  const text = message.text();
+  if (text.includes(AUDIO_DEVICE_ERROR)) {
+    audioDeviceLost = true;
+    deviceReportedLost();
+  }
+  note(`page console.error: ${text}`);
+});
+
+async function shutdown(code) {
+  await browser.close();
+  await server?.close().catch(() => {});
+  // process.exit truncates stdout still queued on a pipe, usually the final probe line. An empty
+  // write's callback fires only after everything queued before it has flushed.
+  await new Promise((flushed) => process.stdout.write("", flushed));
+  process.exit(code);
+}
+
+/**
+ * Wait for the page to finish booting, whether or not it attached anything: `#root` says
+ * `data-instrument="ready"` once the instrument exists, and holds the error text when the boot
+ * failed. Without this the negative half would pass on a page that never started.
+ */
+async function booted() {
+  await page
+    .waitForFunction(
+      () => {
+        const root = document.getElementById("root");
+        return root !== null && (root.dataset.instrument === "ready" || root.textContent !== "");
+      },
+      undefined,
+      { timeout: 15_000 },
+    )
+    .catch(() => die("the page never said it booted: #root has no data-instrument=\"ready\""));
+  const failed = await page.evaluate(() => document.getElementById("root")?.textContent ?? "");
+  if (failed !== "") {
+    console.error(`drive: the page did not boot: ${failed}`);
+    await shutdown(1);
+  }
+}
+
+if (expectNoAttach) {
+  // No init script on purpose: this run asserts that a page without the flag keeps the hook inert.
+  during(`loading ${url} without the drive flag`);
+  await page.goto(url, { waitUntil: "load" });
+  during("waiting for the flag-less page to boot");
+  await booted();
+  const attached = await page.evaluate(() => "base" in window);
+  if (attached) {
+    console.error("✗ window.base is attached on a page with no __BASE_DRIVE__ flag");
+    await shutdown(1);
+  }
+  console.log("✓ flag-less page has no window.base");
+  await shutdown(0);
+}
+
+// Events cross the wire one binding call per event, forwarded as emitted and queued on this side,
+// so a slow consumer here can never cause a seq gap. `emitted` against `received` is how the final
+// probe waits for the stream to flush first.
+let received = 0;
+await page.exposeFunction("__baseEmit", (event) => {
+  received += 1;
+  process.stdout.write(`${JSON.stringify(event)}\n`);
+});
+await page.addInitScript(() => {
+  window.__BASE_DRIVE__ = true;
+});
+during(`loading ${url}`);
+await page.goto(url, { waitUntil: "load" });
+during("waiting for the instrument to attach");
+await booted();
+await page.waitForFunction(() => "base" in window, undefined, { timeout: 15_000 });
+during("waiting for the instrument to hydrate");
+await page.evaluate(() => window.base.ready);
+await page.evaluate(() => {
+  window.__baseEmitted = 0;
+  window.base.on((event) => {
+    window.__baseEmitted += 1;
+    window.__baseEmit(event);
+  });
+});
+
+/** Wait until every scheduled envelope has run and every event it caused has landed here. */
+async function settle(maxAt) {
+  during(maxAt > -Infinity ? `waiting for the clock to reach ${maxAt}s` : "settling the event stream");
+  if (maxAt > -Infinity) {
+    // The clock passing `at` is necessary but not sufficient: the envelope still has to be
+    // delivered, and the page pumps on an interval. pump() drains everything due synchronously, so
+    // the predicate both waits and delivers.
+    const reached = page
+      .waitForFunction(
+        (t) => {
+          if (window.base.stats().at < t) return false;
+          window.base.pump();
+          return true;
+        },
+        maxAt,
+        { timeout: 60_000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+    // The minute is for a clock that is slow. A clock whose device Chromium just said it lost is
+    // stopped, so read it once the loss is reported, and stop waiting if it has not moved. A clock
+    // still moving when the loss lands wins nothing here, and the full minute stands.
+    const stoppedAt = deviceLost
+      .then(() => clockIsStopped(page))
+      .then((at) => (at === null ? new Promise(() => {}) : at))
+      .catch(() => new Promise(() => {}));
+    const outcome = await Promise.race([reached, stoppedAt]);
+    if (outcome !== true) {
+      const stopped = outcome === false ? await clockReading(page) : `the clock stopped at ${outcome}s`;
+      die(
+        audioDeviceLost
+          ? audioDeviceGone(stopped, maxAt)
+          : `${stopped}, short of the ${maxAt}s this was waiting for`,
+      );
+    }
+  }
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const emitted = await page.evaluate(() => window.__baseEmitted);
+    if (received >= emitted) return;
+    if (Date.now() > deadline) die(`event stream never settled: ${received}/${emitted} received`);
+    await sleep(10);
+  }
+}
+
+async function printProbe(maxAt) {
+  await settle(maxAt);
+  const state = await page.evaluate(() => window.base.probe());
+  process.stdout.write(`${JSON.stringify({ probe: state })}\n`);
+}
+
+// The source id passes through opaque, as probe's whole state does: the app tier answers for it
+// (an unknown id is its loud throw), and this stays a pipe that knows no sources. A peek holds
+// Maps, which are copied into plain objects so the line is JSON.
+async function printPeek(source, maxAt) {
+  await settle(maxAt);
+  const read = await page.evaluate((id) => {
+    const peek = window.base.peek(id);
+    return {
+      source: id,
+      position: peek.position,
+      meter: peek.meter,
+      automation: Object.fromEntries(peek.automation),
+      meters: Object.fromEntries(peek.meters),
+    };
+  }, source);
+  process.stdout.write(`${JSON.stringify({ peek: read })}\n`);
+}
+
+async function writeShot() {
+  if (shotDir === undefined) return;
+  during("writing the shot");
+  mkdirSync(shotDir, { recursive: true });
+  // The whole page, not the viewport it opens on: what a look is for is what was just changed,
+  // which is rarely at the top.
+  await page.screenshot({ path: join(shotDir, "page.png"), fullPage: true });
+  note(`wrote ${join(shotDir, "page.png")}`);
+}
+
+// ---- the input: files first, or stdin when there are none ----
+
+async function* inputLines() {
+  for (const file of files) {
+    if (!existsSync(join(ROOT, file)) && !existsSync(file)) die(`no such file: ${file}`);
+    const path = existsSync(file) ? file : join(ROOT, file);
+    during(`reading ${file}`);
+    yield* readFileSync(path, "utf8").split("\n");
+  }
+  // A file argument is the whole script, so only a bare invocation reads the pipe. Appending stdin
+  // to a file run would make every run whose parent holds the pipe open wait for an EOF that never
+  // comes.
+  if (repl || (files.length === 0 && !process.stdin.isTTY)) {
+    during("reading commands from stdin");
+    yield* createInterface({ input: process.stdin });
+  }
+}
+
+/**
+ * What one input line is: the two shapes the instrument takes as they are (`now`, `at`), the two
+ * the transport resolves against the page's clock (`after`, `wait`), and the two reads.
+ */
+function classify(line) {
+  if (line === null || typeof line !== "object") return { kind: "now", cmd: line };
+  if (line.probe === true) return { kind: "probe" };
+  if ("peek" in line && (typeof line.peek === "string" || line.peek === null)) {
+    return { kind: "peek", source: line.peek };
+  }
+  if (typeof line.wait === "number") return { kind: "wait", secs: line.wait };
+  if (typeof line.after === "number") {
+    // Both spellings, because both are natural to write by hand: an envelope with a `cmd`, or a
+    // bare command wearing an `after`.
+    const { after, cmd, ...rest } = line;
+    return { kind: "after", secs: after, cmd: cmd ?? rest };
+  }
+  if (typeof line.at === "number") return { kind: "at", at: line.at, cmd: line.cmd };
+  return { kind: "now", cmd: "cmd" in line ? line.cmd : line };
+}
+
+async function* inputEntries() {
+  for await (const raw of inputLines()) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    try {
+      yield classify(JSON.parse(line));
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        if (!repl) die(`not JSON: ${line}`);
+        note(`not JSON: ${line}`);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+let maxAt = -Infinity;
+for await (const entry of inputEntries()) {
+  if (entry.kind === "probe") {
+    await printProbe(maxAt);
+    continue;
+  }
+  if (entry.kind === "peek") {
+    await printPeek(entry.source, maxAt);
+    continue;
+  }
+  // Both relative forms read the page's clock, one round trip each. `stats().at`, not
+  // `probe().at`: envelopes are stamped against the audio clock, which nothing rewinds, while the
+  // probe's reading is the run `session.rewind` returns to nought.
+  const now = async () => page.evaluate(() => window.base.stats().at);
+  if (entry.kind === "wait") {
+    maxAt = Math.max(maxAt, (await now()) + entry.secs);
+    await settle(maxAt);
+    continue;
+  }
+  const envelope =
+    entry.kind === "after"
+      ? { at: (await now()) + entry.secs, cmd: entry.cmd }
+      : entry.kind === "at"
+        ? { at: entry.at, cmd: entry.cmd }
+        : entry.cmd;
+  if (typeof envelope?.at === "number") maxAt = Math.max(maxAt, envelope.at);
+  during(`sending ${JSON.stringify(entry.cmd?.t ?? entry.cmd)}`);
+  try {
+    await page.evaluate((input) => window.base.send(input), envelope);
+  } catch (error) {
+    // send() throwing is the facade refusing malformed input, loud by design.
+    if (repl) {
+      note(error.message);
+      continue;
+    }
+    console.error(`drive: send failed: ${error.message}`);
+    await shutdown(1);
+  }
+}
+
+await printProbe(maxAt);
+await writeShot();
+await shutdown(0);

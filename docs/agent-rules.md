@@ -46,7 +46,7 @@ and write down why when a rule comes from something that went wrong.
 9. **Waive a lint warning at its site, never broader.** One `oxlint-disable-next-line` with a
    comment saying why. No directory-wide override, no raised cap.
 10. **Never kill a server you did not start, and never start one beside the harness.** The
-    browser harness (`./scripts/drive`, once ported) starts, reuses and reaps its own; a server
+    browser harness (`./scripts/drive`) starts, reuses and reaps its own; a server
     you start yourself is one nobody else can tell apart from the owner's.
 
 ## Reviewers

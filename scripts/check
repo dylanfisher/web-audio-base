@@ -99,6 +99,14 @@ run closures  ./scripts/closures
 run dupes     node_modules/.bin/jscpd src
 run surface   node_modules/.bin/knip
 run test      ./scripts/test
+# The instrument through the real preview build in a real headless Chromium (0013). Every number
+# it is held to is a clock, so a hosted runner, where the clock is shared, skips it: the step is
+# this machine's word alone.
+if [ -n "${CI:-}" ]; then
+  printf '\n\033[1m▸ drive\033[0m\nskipped: CI is set, and no hosted runner speaks for this step (0013)\n'
+else
+  run drive   ./scripts/smoke
+fi
 
 if [ ${#failures[@]} -gt 0 ]; then
   printf '\n\033[31m✗ failed: %s\033[0m\n' "${failures[*]}" >&2

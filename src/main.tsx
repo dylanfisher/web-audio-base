@@ -28,7 +28,7 @@ const PUMP_MS = 10;
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing from index.html");
 
-async function boot(): Promise<void> {
+async function boot(mount: HTMLElement): Promise<void> {
   const instrument = await bootInstrument(createLiveContext());
   setInterval(() => {
     instrument.pump();
@@ -38,13 +38,16 @@ async function boot(): Promise<void> {
   // The flag's name is the harness's, set from outside the page, so its underscores are fixed.
   // oxlint-disable-next-line no-underscore-dangle
   if (import.meta.env.DEV || window.__BASE_DRIVE__ === true) window.base = instrument;
+  // Said on the page whether or not the hook attached, so ./scripts/drive can tell a page that
+  // booted without attaching from one that never booted at all.
+  mount.dataset.instrument = "ready";
 }
 
 createRoot(root).render(<StrictMode />);
 // A promise chain rather than a top-level await, for this handler: a worklet that fails to load
 // leaves the page with no instrument, and the page is the only place left to say so.
 // oxlint-disable-next-line unicorn/prefer-top-level-await
-boot().catch((error: unknown) => {
+boot(root).catch((error: unknown) => {
   root.textContent = `web-audio-base failed to start: ${String(error)}`;
   throw error;
 });

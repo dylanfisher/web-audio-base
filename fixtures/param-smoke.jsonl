@@ -1,0 +1,15 @@
+# The no-audio smoke: both wire shapes, immediate and scheduled, through the preview build in the
+# headless host. ./scripts/smoke asserts on the output.
+# A fresh session holds no source, so each is added before it is addressed (0008).
+{"t":"source.add","source":"a","name":"A"}
+{"t":"source.add","source":"b","name":"B"}
+{"t":"param.set","source":"a","param":"source.gain","value":0.5}
+{"at":0,"cmd":{"t":"param.set","source":"b","param":"source.gain","value":1.25}}
+# A value is addressed by (instance, parameter): the trim is added under an id this file mints,
+# then set through that id (0003).
+{"t":"effect.add","source":"b","id":"t","effect":"trim"}
+{"t":"param.set","source":"b","instance":"t","param":"trim.gain","value":0.25}
+# Scheduled against the page's own clock: absolute seconds would race however long the build took.
+# The queue, not the wire, delivers this one, so drive has to wait for the clock and pump before
+# its final probe.
+{"after":0.25,"cmd":{"t":"param.set","source":"a","param":"source.gain","value":0.75}}

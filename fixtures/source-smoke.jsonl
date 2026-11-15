@@ -1,0 +1,18 @@
+# Sound, checked without ears: a generated source loads, starts on the audio thread's word, reads
+# hot through the real graph, and stops, once by command and once by running out. No audio file is
+# needed: the source is generated from the line that loads it.
+{"t":"source.add","source":"a","name":"A"}
+{"t":"source.load","source":"a","ref":{"gen":"sine","hz":220}}
+{"t":"source.play","source":"a"}
+# Long enough for the lookahead to pass and the analyser to hold a window of a held tone.
+{"wait":0.3}
+{"probe":true}
+{"peek":"a"}
+{"t":"source.stop","source":"a"}
+# Source b ends on its own. A generated source is four seconds long, so the play starts near its
+# end: the seek is what makes the tail short.
+{"t":"source.add","source":"b","name":"B"}
+{"t":"source.load","source":"b","ref":{"gen":"click-train","hz":8}}
+{"t":"source.seek","source":"b","position":3.6}
+{"t":"source.play","source":"b"}
+{"wait":0.7}

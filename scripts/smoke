@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+// The drive step of ./scripts/check: the instrument through the real preview build in a real
+// headless Chromium. It runs ./scripts/drive as a subprocess and reads back what each run printed;
+// the assertions live here, so drive stays a pipe that knows nothing about sources (0013).
+//
+//   - param:   param.set in, param.changed out, scheduled and immediate, a gapless seq, and a
+//              probe() that agrees with the log
+//   - source:  a generated source loads, starts on the audio thread's word, reads hot through the
+//              real graph, and stops by command and by running out
+//   - the attach contract's negative half: a page without the flag has no window.base
+//   - the deadline: a drive whose input never comes gives up and names where it was
+//
+// The runs are independent, so they go at once. None of them is CPU-bound: they wait on real audio
+// time and on round trips, so side by side all but the longest are free.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { chromium } from "playwright";
+
+// `src/` imports its siblings without an extension, the way Vite resolves them, and Node's own
+// resolver does not. This adds `.ts` to a relative specifier that fails without it, so the numbers
+// asserted below are read from the shipped files rather than restated.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (error.code !== "ERR_MODULE_NOT_FOUND" || !specifier.startsWith(".")) throw error;
+      return nextResolve(`${specifier}.ts`, context);
+    }
+  },
+});
+// After the hook, so these load through it: a static import is resolved before any line runs.
+const { GEN_SECS } = await import("../src/lib/waveform.ts");
+const { LOOKAHEAD_SECS } = await import("../src/audio/transport.ts");
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * `evidence` is everything the failing assertion had, printed whole: one run costs a build and a
+ * Chromium, so printing everything once is cheaper than one wrong guess (0013).
+ */
+const fail = (message, evidence) => {
+  console.error(`smoke: ${message}`);
+  if (evidence !== undefined) console.error(`  evidence: ${JSON.stringify(evidence)}`);
+  process.exit(1);
+};
+
+/**
+ * One line of the summary a passing run prints, written where the assertions that earned it are.
+ * Everything a claim quotes has been asserted directly above it.
+ */
+const claims = [];
+const report = (claim) => claims.push(claim);
+
+// Said here, before drive buries Playwright's raw "Executable doesn't exist" in a buffered log.
+if (!existsSync(chromium.executablePath())) {
+  fail("headless Chromium is not installed: run ./scripts/setup");
+}
+
+const drive = (...args) =>
+  new Promise((done) => {
+    // stdin ignored, not piped: drive reads stdin to EOF whenever it is not a TTY, and an open pipe
+    // nobody writes to never reaches one.
+    const child = spawn(join(ROOT, "scripts/drive"), args, {
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (status) => done({ status, stdout, stderr }));
+  });
+
+/**
+ * The deadline, proved the only way it can be: a run whose input never arrives. An open pipe
+ * nobody writes to is exactly the wedge a deadline exists for, and a second of the gate buys the
+ * guarantee that no invocation of the transport can hang.
+ */
+const stalledDrive = () =>
+  new Promise((done) => {
+    const child = spawn(join(ROOT, "scripts/drive"), ["--deadline", "1"], {
+      cwd: ROOT,
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (status) => done({ status, stderr }));
+  });
+
+// One build for every run, here rather than once in each. Drive rebuilds when src/ is newer than
+// dist/, which is right for one process and a race for several starting together. Unconditional:
+// the gate is the wrong place to trust an mtime.
+const built = spawnSync(join(ROOT, "node_modules/.bin/vite"), ["build", "--logLevel", "warn"], {
+  cwd: ROOT,
+  encoding: "utf8",
+});
+if (built.status !== 0) fail(`the preview build failed\n${built.stdout}${built.stderr}`);
+
+const [paramRun, sourceRun, negative, stalled] = await Promise.all([
+  drive("fixtures/param-smoke.jsonl"),
+  drive("fixtures/source-smoke.jsonl"),
+  drive("--expect-no-attach"),
+  stalledDrive(),
+]);
+
+/** Split a finished run's output into the event stream, the probes and the peeks. */
+const runFixture = (fixture, run) => {
+  if (run.status !== 0) fail(`drive ${fixture} exited ${run.status}\n${run.stderr}`);
+  const lines = run.stdout
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+  const events = lines.filter((line) => !("probe" in line) && !("peek" in line));
+  // Gapless seq from 0. Drive queues on this side, so a hole can only be the emitter's.
+  events.forEach((e, i) => {
+    if (e.seq !== i) fail(`${fixture}: seq gap, expected ${i}, saw ${e.seq}`);
+  });
+  // An xrun is never swallowed, so an unexplained one fails here, and so does any error.
+  const loud = events.filter((e) => e.t === "xrun" || e.t === "error");
+  if (loud.length > 0) fail(`${fixture}: the log reported trouble`, loud);
+  return {
+    events,
+    probes: lines.filter((line) => "probe" in line).map((line) => line.probe),
+    peeks: lines.filter((line) => "peek" in line).map((line) => line.peek),
+  };
+};
+
+// ---- param: the log and the probe agree ----
+
+const param = runFixture("fixtures/param-smoke.jsonl", paramRun);
+const probe = param.probes.at(-1) ?? fail("the param run printed no probe");
+const changed = param.events.filter((e) => e.t === "param.changed");
+const values = (source, name, instance) =>
+  changed
+    .filter((e) => e.source === source && e.param === name && e.instance === instance)
+    .map((e) => e.value)
+    .join(",");
+// Including the scheduled one, which appears only if drive waited for the clock and pumped.
+if (values("a", "source.gain") !== "0.5,0.75") {
+  fail(`source a: expected param.changed 0.5,0.75, saw ${values("a", "source.gain")}`, changed);
+}
+if (values("b", "source.gain") !== "1.25") {
+  fail(`source b: expected param.changed 1.25, saw ${values("b", "source.gain")}`, changed);
+}
+if (values("b", "trim.gain", "t") !== "0.25") {
+  fail(`source b: trim t expected param.changed 0.25, saw ${values("b", "trim.gain", "t")}`, changed);
+}
+// probe() agrees with the log: source a at its scheduled value, not the immediate one.
+if (probe.sources.a.params["source.gain"] !== 0.75) fail("probe: source a gain is not 0.75", probe);
+if (probe.sources.b.params["source.gain"] !== 1.25) fail("probe: source b gain is not 1.25", probe);
+const trim = probe.sources.b.effects.find((entry) => entry.id === "t");
+if (trim?.params["trim.gain"] !== 0.25) fail("probe: trim t on source b is not 0.25", probe);
+report(`${param.events.length} events, gapless; param.changed and probe() agree, scheduled and now`);
+
+// ---- source: sound, asserted with no ears ----
+
+const sound = runFixture("fixtures/source-smoke.jsonl", sourceRun);
+const of = (t, source) => sound.events.filter((e) => e.t === t && e.source === source);
+
+const [loaded] = of("source.loaded", "a");
+if (loaded?.duration !== GEN_SECS) fail(`source a: expected a ${GEN_SECS}s buffer`, loaded);
+// The audio thread, not a main-thread timer, said playback began (0006), a lookahead after the
+// command at the earliest.
+const [started] = of("source.started", "a");
+if (started === undefined) fail("source a never started: nothing on the audio clock reported it");
+if (!(started.at >= LOOKAHEAD_SECS)) fail(`source a started at ${started.at}, inside its lookahead`);
+
+const midflight = sound.probes.at(0) ?? fail("the source run printed no probe");
+if (midflight.sources.a.playing !== true) fail("probe: source a is not playing mid-run", midflight);
+
+// The read channel through a real graph: a held sine reads hot and its playhead moves, which no
+// dead wiring (zeros) can fake. A Node test cannot make this assertion.
+const peek = sound.peeks.at(0) ?? fail("the source run printed no peek");
+if (!(peek.position > 0 && peek.position < GEN_SECS)) fail("peek: playhead out of the buffer", peek);
+if (!(peek.meter > 0.1)) fail(`peek: a playing sine metered at ${peek.meter}`, peek);
+
+// Stopping is a command; ending is the source running out. Both reach the log, distinguishably.
+if (!of("source.stopped", "a").some((e) => e.reason === "command")) {
+  fail("source a: source.stop did not report a stop", of("source.stopped", "a"));
+}
+if (!of("source.stopped", "b").some((e) => e.reason === "ended")) {
+  fail("source b: a source that ran out did not report its own end", of("source.stopped", "b"));
+}
+const final = sound.probes.at(-1);
+if (final.sources.a.playing || final.sources.b.playing) fail("probe: a stopped source plays", final);
+report(
+  `${sound.events.length} events from two sources: loaded ${loaded.duration}s, started on the ` +
+    `audio clock, read hot (meter ${peek.meter.toFixed(2)}), stopped by command and by ending`,
+);
+
+// ---- the attach contract and the deadline ----
+
+if (negative.status !== 0) fail(`--expect-no-attach failed\n${negative.stdout}${negative.stderr}`);
+report("flag-less page booted and has no window.base");
+
+// Nothing here may hang: a run waiting on input that never comes dies at its deadline naming the
+// stage it died in, rather than holding a browser until a person notices it.
+const gaveUp = /gave up after 1s while (.+) —/u.exec(stalled.stderr);
+if (stalled.status === 0 || gaveUp === null) {
+  fail(`a stalled drive did not stop at its deadline: exited ${stalled.status}\n${stalled.stderr}`);
+}
+report(`a drive given input that never came gave up at its deadline while ${gaveUp[1]}`);
+
+console.log(claims.join("\n"));
