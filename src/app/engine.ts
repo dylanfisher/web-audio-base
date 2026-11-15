@@ -95,9 +95,6 @@ export function createAudioEngine(
     (buffer) => buffer.length * buffer.numberOfChannels * 4,
   );
 
-  /** The one source whose voice is being torn down under a restart, or null. */
-  let restarting: SourceId | null = null;
-
   /** One source's voice, its reports named as the events they are. The only mapping there is. */
   const newVoice = (source: SourceId): SourceVoice => {
     const reporter = new AudioWorkletNode(ctx, SOURCE_REPORTER);
@@ -110,9 +107,6 @@ export function createAudioEngine(
         emit({ t: "source.started", source, offset }, at);
       },
       stopped: (reason, held, at) => {
-        // A voice torn down under a source the caller plays again at once is the stop half of a
-        // restart, and a restart is not a stop (0006).
-        if (restarting === source) return;
         patchSource(store, source, { playing: false, paused: held });
         emit({ t: "source.stopped", source, reason }, at ?? undefined);
       },
@@ -180,16 +174,9 @@ export function createAudioEngine(
     session: Session,
     carried: ReadonlySet<SourceId>,
   ): void => {
-    try {
-      for (const [source, current] of voices) {
-        restarting = carried.has(source) ? source : null;
-        current.dispose();
-      }
-    } finally {
-      // Cleared however the loop ends, so one throwing dispose does not silence that source's
-      // real stops for the life of the host.
-      restarting = null;
-    }
+    // A carried source is played again at once on its prepared voice, so the old one's teardown
+    // is the stop half of a restart, and a restart is not a stop (0006).
+    for (const [source, current] of voices) current.dispose(carried.has(source));
     voices.clear();
     for (const [source, prepared] of next) voices.set(source, prepared);
     restoreMaster(master.effects, store.getState().master.effects, session.master.effects);
@@ -210,7 +197,7 @@ export function createAudioEngine(
       return found;
     };
     const release = (): void => {
-      for (const prepared of next.values()) prepared.dispose();
+      for (const prepared of next.values()) prepared.dispose(false);
       next.clear();
     };
     try {
@@ -253,7 +240,7 @@ export function createAudioEngine(
       voices.set(source, newVoice(source));
     },
     removeSource: (source) => {
-      voice(source).dispose();
+      voice(source).dispose(false);
       voices.delete(source);
     },
     load: (source, ref) => accept(source, framed(renderGenBuffer(ctx, ref))),

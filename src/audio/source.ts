@@ -197,8 +197,8 @@ export function createSourceVoice(
       lanes.peek(out.automation);
     },
     syncReports: () => port.sync(),
-    dispose: () => {
-      halt("command");
+    dispose: (restarting) => {
+      halt("command", restarting);
       port.dispose();
       lanes.clear();
       retick();

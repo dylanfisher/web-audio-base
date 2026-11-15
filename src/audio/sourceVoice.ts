@@ -68,6 +68,10 @@ export type SourceVoice = {
   peek(out: SourcePeek): void;
   /** Resolves after the reporter has received every plan and returned every prior report. */
   syncReports(): Promise<void>;
-  /** Permanently disconnect this voice and cancel its pending transport and report state. */
-  dispose(): void;
+  /**
+   * Permanently disconnect this voice and cancel its pending transport and report state.
+   * `restarting` is a teardown under a source that another voice plays on at once: like a restart,
+   * it reports no stop (0006).
+   */
+  dispose(restarting: boolean): void;
 };
