@@ -79,6 +79,15 @@ export type Session = {
   master: { effects: SessionEffect[] };
 };
 
+/**
+ * A session and exactly the bytes it names: what an archive carries and an export renders. The
+ * pair is one value because neither half means anything without the other.
+ */
+export type SessionSnapshot = {
+  session: Session;
+  blobs: ReadonlyMap<BlobId, Uint8Array<ArrayBuffer>>;
+};
+
 /** The bytes a source names, or null for a source that names none. */
 const sourceBlobId = (source: SourceRef | null): BlobId | null =>
   source !== null && isBlobSource(source) ? source.blobId : null;

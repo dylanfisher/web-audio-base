@@ -33,6 +33,19 @@ export type SessionRepository = {
   ingest(bytes: Blob, id?: BlobId): Promise<BlobId>;
   /** The bytes under one id, or null for none. */
   blob(id: BlobId): Promise<Blob | null>;
+  /** Exactly these stored bytes, for a portable projection; a missing id refuses the read. */
+  blobs(ids: ReadonlySet<BlobId>): Promise<ReadonlyMap<BlobId, Uint8Array<ArrayBuffer>>>;
+  /**
+   * Put `session` and `blobs`, which must be exactly the bytes it names, in place of everything
+   * stored, in one transaction, keeping `retained` besides. `current` is asked once the stored
+   * keys are read: false aborts, because a later intent has overtaken the replacement.
+   */
+  replace(
+    session: Session,
+    blobs: ReadonlyMap<BlobId, Uint8Array<ArrayBuffer>>,
+    retained?: ReadonlySet<BlobId>,
+    current?: () => boolean,
+  ): Promise<void>;
 };
 
 const mintedBlobId = (bytes: Blob): BlobId =>
@@ -163,6 +176,54 @@ export async function openIndexedDbRepository(
       if (stored === undefined) return null;
       if (!(stored instanceof Blob)) throw new TypeError(`blob ${id} is not a Blob`);
       return stored;
+    },
+    blobs: async (ids) => {
+      const transaction = db.transaction(BLOBS, "readonly");
+      const done = complete(transaction);
+      const store = transaction.objectStore(BLOBS);
+      // Every request queued before anything yields: reading one Blob's bytes can let an
+      // otherwise idle transaction commit before a later request is issued.
+      const stored = await Promise.all(
+        [...ids].map(async (id) => [id, await request<unknown>(store.get(id))] as const),
+      );
+      await done;
+      return new Map(
+        await Promise.all(
+          stored.map(async ([id, value]) => {
+            if (!(value instanceof Blob)) throw new TypeError(`blob ${id} is not stored`);
+            return [id, new Uint8Array(await value.arrayBuffer())] as const;
+          }),
+        ),
+      );
+    },
+    replace: async (session, imported, retained = new Set(), current = () => true) => {
+      const expected = sessionBlobIds(session);
+      if (expected.size !== imported.size || [...expected].some((id) => !imported.has(id))) {
+        throw new TypeError("replacement blobs do not exactly match the session");
+      }
+      const transaction = db.transaction([SESSIONS, BLOBS], "readwrite");
+      const done = complete(transaction);
+      transaction.objectStore(SESSIONS).put(session, CURRENT_SESSION);
+      const store = transaction.objectStore(BLOBS);
+      const keep = new Set([...expected, ...retained]);
+      const keys = await keysIn(store, done);
+      if (!current()) {
+        transaction.abort();
+        await done.then(
+          () => {
+            throw new Error("an overtaken replacement committed anyway");
+          },
+          (aborted: unknown) => {
+            throw new Error("replacement overtaken by a later intent", { cause: aborted });
+          },
+        );
+        return;
+      }
+      for (const key of keys) {
+        if (typeof key !== "string" || !keep.has(key)) store.delete(key);
+      }
+      for (const [id, bytes] of imported) store.put(new Blob([bytes]), id);
+      await done;
     },
   };
 }

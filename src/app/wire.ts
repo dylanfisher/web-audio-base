@@ -45,6 +45,7 @@ const COMMAND_HISTORY = {
   "effect.bypass": "group",
   "effect.remove": "group",
   "effect.reorder": "group",
+  "session.import": "alone",
   "source.play": "none",
   "source.play.toggle": "none",
   "source.pause": "none",

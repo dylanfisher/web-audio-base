@@ -80,4 +80,47 @@ describe("the IndexedDB repository", () => {
     expect(await second.load()).toEqual(sessionWith("kept"));
     expect((await second.blob("kept"))?.size).toBe(4);
   });
+
+  it("reads exactly the bytes a portable projection asks for, or refuses", async () => {
+    const repository = await openIndexedDbRepository(fakeIndexedDb());
+    await repository.ingest(new Blob(["one"]), "one");
+    await repository.ingest(new Blob(["twotwo"]), "two");
+    const held = await repository.blobs(new Set(["one", "two"]));
+    expect([...held].map(([id, bytes]) => [id, bytes.length])).toEqual([
+      ["one", 3],
+      ["two", 6],
+    ]);
+    // An archive short one source is a broken archive, so a missing id refuses the read.
+    await expect(repository.blobs(new Set(["one", "gone"]))).rejects.toThrow(/gone is not stored/u);
+  });
+
+  it("replaces the session and every blob in one transaction, keeping only what it names", async () => {
+    const repository = await openIndexedDbRepository(fakeIndexedDb());
+    await repository.ingest(new Blob(["old"]), "old");
+    await repository.save(sessionWith("old"));
+    await repository.replace(sessionWith("new"), new Map([["new", Uint8Array.of(1, 2)]]));
+    expect(await repository.load()).toEqual(sessionWith("new"));
+    expect(await repository.blob("old")).toBeNull();
+    expect((await repository.blob("new"))?.size).toBe(2);
+  });
+
+  it("refuses a replacement whose bytes are not exactly the session's, or that was overtaken", async () => {
+    const repository = await openIndexedDbRepository(fakeIndexedDb());
+    await repository.ingest(new Blob(["old"]), "old");
+    await repository.save(sessionWith("old"));
+    await expect(repository.replace(sessionWith("one"), new Map())).rejects.toThrow(
+      /do not exactly match/u,
+    );
+    const stray = new Map([["two", Uint8Array.of(1)]]);
+    await expect(repository.replace(sessionWith("one"), stray)).rejects.toThrow(
+      /do not exactly match/u,
+    );
+    const bytes = new Map([["one", Uint8Array.of(1)]]);
+    await expect(
+      repository.replace(sessionWith("one"), bytes, new Set(), () => false),
+    ).rejects.toThrow(/overtaken/u);
+    // Nothing moved: the abort put the session and the bytes back.
+    expect(await repository.load()).toEqual(sessionWith("old"));
+    expect(await repository.blob("one")).toBeNull();
+  });
 });

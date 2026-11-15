@@ -8,7 +8,7 @@ import type { SessionRepository } from "@/state/repository";
 import type { SessionStore, SourceId } from "@/state/store";
 
 import type { Engine } from "./audioEngine";
-import type { GroupedEditCommand } from "./commands";
+import type { GroupedEditCommand, SessionArchiveHandle } from "./commands";
 import type { EventBody } from "./events";
 
 export type Runtime = {
@@ -35,6 +35,8 @@ export type Runtime = {
   historyRedo(): Promise<void>;
   /** Run an ordered list of durable edits as one history entry, rolled back whole on a failure. */
   historyGroup(commands: GroupedEditCommand[]): Promise<void>;
+  /** Replace the session with a staged archive's, in storage and in the graph (0012). */
+  importArchive(handle: SessionArchiveHandle): Promise<void>;
   /** Close the history entry a drag was moving: the hand let go. */
   historyEndGesture(): void;
 };

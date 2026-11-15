@@ -39,6 +39,22 @@ export function repositoryDouble(stored?: unknown): RepositoryDouble {
       return Promise.resolve(id);
     },
     blob: (id) => Promise.resolve(bytes.get(id) ?? null),
+    blobs: async (ids) =>
+      new Map(
+        await Promise.all(
+          [...ids].map(async (id) => {
+            const blob = bytes.get(id);
+            if (blob === undefined) throw new Error(`missing blob: ${id}`);
+            return [id, new Uint8Array(await blob.arrayBuffer())] as const;
+          }),
+        ),
+      ),
+    replace: (session, imported) => {
+      saves.push(session);
+      bytes.clear();
+      for (const [id, held] of imported) bytes.set(id, new Blob([held]));
+      return Promise.resolve();
+    },
   };
 }
 

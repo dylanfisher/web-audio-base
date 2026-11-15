@@ -99,6 +99,8 @@ export type EventBody =
   // The stored data was not this build's shape, so it was dropped and the instrument began fresh
   // (0009). `detail` is what the validator refused.
   | { t: "session.discarded"; detail: string }
+  // A staged archive replaced the session, in storage and in the graph (0012).
+  | { t: "session.imported" }
   // A scheduling deadline missed. Never swallowed, always on the log.
   | { t: "xrun"; detail: string }
   | { t: "error"; detail: string };
