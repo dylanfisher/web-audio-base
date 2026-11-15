@@ -33,15 +33,15 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
 
 ## Phase 1 — pure lib (no context, no state)
 
-- [ ] **1a** _parallel_ — lib leaves: `guards`, `range`, `records`, `channels`, `random`
+- [x] **1a** _parallel_ (`69db0bc`) — lib leaves: `guards`, `range`, `records`, `channels`, `random`
       (mulberry32), `crc32`, `settle` (SETTLE_FLOOR_SECS, rackSettleSecs), `audioFile`, `source`
       (BlobId, import-id minting, `SourceRef = {blobId} | {gen}`), `waveform` (generated test tones),
       and `progress` (RenderProgress and renderRate, lifted out of mulch's `copy.ts`). Tests ported
       with each. No record.
-- [ ] **1b** _parallel_ — lib render maths: `wav`, `fade`, `fingerprint`, `peaks` (peaks,
+- [x] **1b** _parallel_ (`ad8c89c`) — lib render maths: `wav`, `fade`, `fingerprint`, `peaks` (peaks,
       peakMagnitude, rmsMagnitude, crestFactor; no spectral functions), `automation` (lanes and
       `normalizeAutomationLane`). Tests ported. No record.
-- [ ] **1c** — `scripts/closures` wired into `./scripts/check` as its own step, and
+- [x] **1c** (`2f86664`) — `scripts/closures` wired into `./scripts/check` as its own step, and
       `scripts/bench` trimmed to the fingerprint, peaks, encodeWav and generated-tone kernels (never
       in the gate). Depends on 1b. No record.
 
@@ -177,3 +177,13 @@ Deferred, not planned: `scripts/measure`, which returns when a clone has a UI bu
   decisions: automation lanes kept on one shared clock; sources are an opaque id and a name
   playing a blob or a generated tone; session archive, duplicate/move and an encode worker in;
   measure deferred; Phosphor stays installed for later, and effects carry no icon or width.
+- 2026-11-15: phase 1 merged. 1a and 1b ran in sequence, not in parallel: 1b's files import 1a's
+  `channels`, `guards` and `range`. Builder calls to settle: mulch's fixed-pitch `tone` generator
+  is not ported (sources carry no pitch parameter; it returns with one in 2b if the owner wants
+  it), and `automationValueAt` is dropped with the screens that read it. For later briefs: 3b's
+  `SessionEffect` has no home for the lane bounds 3f's `automation.bounds` stores (mulch keeps
+  `laneBounds` beside the lane), so the owner must settle it before 3b. 5c re-exports `WAV_BITS` from
+  `wav.ts` for `parity`, and 5d may want `toDb` from `fingerprint.ts`. 5a's builder fixes three
+  silent misses `scripts/closures` still has before the first real closure lands: a spread
+  (`[...GEN]`) read as a member access, a parameter default (`(a = GEN) =>`) counted as a binding,
+  and bindings not scoped to their function.
