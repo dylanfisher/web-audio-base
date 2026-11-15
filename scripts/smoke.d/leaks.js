@@ -1,7 +1,10 @@
-/** @role What a source leaves in the heap after it has been added, played and removed. */
+/**
+ * @role What a source leaves in the heap after it has been added, played, removed, brought back by
+ *   an undo and removed again by a redo.
+ */
 import { fail, liveCount, report } from "./harness.js";
 
-/** How many add/remove rounds: enough that a per-round leak is unmistakable, few enough to be free. */
+/** How many rounds: enough that a per-round leak is unmistakable, few enough to be free. */
 const CYCLES = 5;
 /**
  * How many collect-and-count rounds a release gets. A Web Audio node's wrapper is let go by the
@@ -34,7 +37,8 @@ const released = (before, after) => PROTOTYPES.every(([name]) => after[name] <= 
 /**
  * Every disposal path is written to release, and a leaked node is invisible to every other
  * assertion: the fingerprint matches, the probe agrees, the ring is gapless. So add a source,
- * load it, give it a trim, play it and remove it, five times, and ask the heap what is left.
+ * load it, give it a trim, play it, remove it, undo the remove and redo it, five times, and ask
+ * the heap what is left.
  * `AudioBuffer` is not counted: the decode cache holds buffers on purpose.
  */
 export const leaks = async ({ page }) => {
@@ -55,6 +59,17 @@ export const leaks = async ({ page }) => {
         window.base.send({ t: "source.remove", source: id });
       }, source);
       await page.waitForFunction((id) => !(id in window.base.probe().sources), source);
+      // And back through history: an undo restores the removed source onto a graph rebuilt for
+      // the checkpoint, and the redo removes it again, so a voice a restore replaces or builds is
+      // counted too (0010).
+      await page.evaluate(() => {
+        window.base.send({ t: "history.undo" });
+      });
+      await page.waitForFunction((id) => window.base.probe().sources[id]?.duration > 0, source);
+      await page.evaluate(() => {
+        window.base.send({ t: "history.redo" });
+      });
+      await page.waitForFunction((id) => !(id in window.base.probe().sources), source);
     }
 
     let after = null;
@@ -66,13 +81,13 @@ export const leaks = async ({ page }) => {
     const leaked = PROTOTYPES.filter(([name]) => after[name] > before[name]);
     if (leaked.length > 0) {
       fail(
-        `${CYCLES} source add, play and remove cycles left ` +
+        `${CYCLES} source add, play, remove, undo and redo cycles left ` +
           `${leaked.map(([name]) => `${after[name] - before[name]} ${name}`).join(" and ")} nodes alive`,
         { before, after, cycles: CYCLES },
       );
     }
     report(
-      `${CYCLES} source add, play and remove cycles left no node alive in the heap (` +
+      `${CYCLES} source add, play, remove, undo and redo cycles left no node alive in the heap (` +
         `${PROTOTYPES.map(([name]) => `${name} ${before[name]}→${after[name]}`).join(", ")})`,
     );
   } finally {
