@@ -24,25 +24,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright";
 
-// `src/` imports its siblings without an extension, the way Vite resolves them, and Node's own
-// resolver does not. This adds `.ts` to a relative specifier that fails without it, so the numbers
-// asserted below are read from the shipped files rather than restated.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (error.code !== "ERR_MODULE_NOT_FOUND" || !specifier.startsWith(".")) throw error;
-      return nextResolve(`${specifier}.ts`, context);
-    }
-  },
-});
+// src/ is loaded through the shared resolve hook, so the numbers asserted below are read from
+// the shipped files rather than restated.
+import "./resolveSrc.js";
+
 // After the hook, so these load through it: a static import is resolved before any line runs.
 const { GEN_SECS } = await import("../src/lib/waveform.ts");
 const { LOOKAHEAD_SECS, RENDER_QUANTUM } = await import("../src/audio/transport.ts");
