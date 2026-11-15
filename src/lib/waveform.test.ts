@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   AMPLITUDE,
   CLICK_SECS,
+  DEFAULT_HZ,
   effectiveGenHz,
   GEN_KINDS,
+  GEN_SECS,
   isGenHz,
   renderGen,
   SWEEP_END_HZ,
@@ -74,6 +76,30 @@ describe("sine", () => {
     const samples = renderGen("sine", spec({ hz: 0 }));
     expect(crossingsPerSecond(samples, RATE)).toBeCloseTo(880, -1);
     expect(effectiveGenHz("sine", 0)).toBe(440);
+  });
+});
+
+describe("generator defaults", () => {
+  it("renders GEN_SECS of audio at any rate when asked for the one length every source has", () => {
+    for (const kind of GEN_KINDS) {
+      for (const rate of [8_000, RATE]) {
+        const samples = renderGen(kind, { secs: GEN_SECS, sampleRate: rate });
+        expect(samples).toHaveLength(GEN_SECS * rate);
+      }
+    }
+  });
+
+  it("renders at DEFAULT_HZ when the load carries no frequency", () => {
+    for (const kind of GEN_KINDS) {
+      const omitted = renderGen(kind, spec());
+      const explicit = renderGen(kind, spec({ hz: DEFAULT_HZ[kind] }));
+      expect(omitted).toEqual(explicit);
+      expect(effectiveGenHz(kind)).toBe(DEFAULT_HZ[kind]);
+    }
+    // Not vacuous: a different frequency does change a tonal render.
+    expect(renderGen("sine", spec({ hz: DEFAULT_HZ.sine * 2 }))).not.toEqual(
+      renderGen("sine", spec()),
+    );
   });
 });
 

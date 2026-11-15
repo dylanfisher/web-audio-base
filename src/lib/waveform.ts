@@ -67,7 +67,7 @@ function sine(out: Samples, hz: number, sampleRate: number): void {
  * which is what makes a click train the source that shows a timing error: an offset of a
  * millisecond moves a visible edge, where a sine only changes phase. The grid is
  * `n · round(rate/hz)`, exact only when `rate/hz` is whole; otherwise the train runs at the
- * rounded period (about one frame a second of drift at 48kHz/7Hz), deterministically.
+ * rounded period (about one frame a second of timing error at 48kHz/7Hz), deterministically.
  */
 function clickTrain(out: Samples, hz: number, sampleRate: number): void {
   const period = Math.max(1, Math.round(sampleRate / hz));
