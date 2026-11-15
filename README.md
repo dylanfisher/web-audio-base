@@ -17,13 +17,14 @@ fnm use          # Node from .nvmrc
 ./scripts/check  # the gate
 ```
 
-| Task                      | Command                    |
-| ------------------------- | -------------------------- |
-| Run locally               | `./scripts/dev`            |
-| Run the tests             | `./scripts/test`           |
-| Tests for what changed    | `./scripts/test --changed` |
-| What exists, file by file | `./scripts/map`            |
-| Everything, before done   | `./scripts/check`          |
+| Task                      | Command                        |
+| ------------------------- | ------------------------------ |
+| Run locally               | `./scripts/dev`                |
+| Run the tests             | `./scripts/test`               |
+| Tests for what changed    | `./scripts/test --changed`     |
+| Drive it headless         | `./scripts/drive <file.jsonl>` |
+| What exists, file by file | `./scripts/map`                |
+| Everything, before done   | `./scripts/check`              |
 
 ## Where to read next
 
