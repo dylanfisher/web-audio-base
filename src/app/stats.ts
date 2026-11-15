@@ -18,7 +18,7 @@ export type Stats = {
   dropped: number;
   /** Envelopes waiting for a pump. */
   queued: number;
-  /** Loads still decoding. */
+  /** Blob loads still reading or decoding. */
   decoding: number;
   /** The audio clock's state, or "none" for an instrument running with no graph. */
   context: AudioContextState | "none";

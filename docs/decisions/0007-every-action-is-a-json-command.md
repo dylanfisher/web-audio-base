@@ -1,7 +1,7 @@
 # 0007. Every action is a JSON command, `app` is the only writer, and the ring is the log
 
 - **Date:** 2026-11-15
-- **Status:** accepted
+- **Status:** accepted; amended by `0011-blobs-are-the-bytes-imported.md` (blob loads)
 
 ## Context
 
@@ -34,8 +34,8 @@ a test, a macro and a repro.
   - `session.rewind` moves where `probe().at` is measured from and never the clock, which every
     envelope is stamped against.
   - `source.play` on a playing source restarts it from 0.
-  - `source.load` takes a generated tone until 4c wires the blob reader. Until then a blob is
-    refused on the log.
+  - `source.load` takes a generated tone, or a stored blob that lands once it has been read and
+    decoded (0011). With no storage attached, a blob is refused on the log.
 - **Which commands enter history is declared once** (`COMMAND_HISTORY`, `src/app/wire.ts`),
   checked by the compiler against the union with `satisfies`.
 
@@ -53,3 +53,7 @@ a test, a macro and a repro.
 A replay is a file of envelopes against a clock, so a bug report and a test are the same thing.
 Every new behavior is a new command variant and a class in `COMMAND_HISTORY`, and the compiler
 refuses one left unclassed.
+
+## Amendments
+
+- 2026-11-15: step 4c wired the blob reader into `source.load` (0011).

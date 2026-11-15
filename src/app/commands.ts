@@ -24,7 +24,9 @@ export type DurableEditCommand =
   // the order it writes is `sourceList`'s own, so nothing durable is added for it.
   | { t: "source.reorder"; source: SourceId; index: number }
   | { t: "source.activate"; source: SourceId }
-  // What the source plays: a blob already in storage, or a generated tone (src/lib/source.ts).
+  // What the source plays: a blob already in storage, or a generated tone (src/lib/source.ts). A
+  // blob lands once it is read and decoded, and not at all when a later load, a remove or a
+  // restore overtakes it (0011).
   | { t: "source.load"; source: SourceId; ref: SourceRef }
   // Whether the source is heard, said as the state to be in rather than as a toggle: a press and
   // a replayed line say the same thing, and land in the same place.
@@ -88,6 +90,9 @@ export type Command =
   // by command; a source that was playing keeps playing (0010).
   | { t: "history.undo" }
   | { t: "history.redo" }
+  // The session written to storage now, rather than when the autosave next fires. Not durable:
+  // saving changes nothing a session holds (0011).
+  | { t: "session.save" }
   // Transport, not durable shape: a playhead is where a source is reading, so it enters neither
   // history nor the session. No start is reported here: the graph reports it when sound begins.
   | { t: "source.play"; source: SourceId }
