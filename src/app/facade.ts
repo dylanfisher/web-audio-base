@@ -19,6 +19,7 @@ import { sessionSnapshot, type Session, type SessionSnapshot } from "@/state/ses
 import {
   createSessionStore,
   replaceSession,
+  holdsSource,
   sourceIdsOf,
   type RackId,
   type SessionReader,
@@ -482,7 +483,7 @@ export function createInstrument(
     },
     peek: (source) => {
       // A removed source's scratch would otherwise go on answering zeros for something gone.
-      if (source !== null && !sourceIdsOf(store.getState().sourceList).includes(source)) {
+      if (source !== null && !holdsSource(store.getState().sourceList, source)) {
         throw new Error(`no source ${source}`);
       }
       let out = scratch.get(source);
