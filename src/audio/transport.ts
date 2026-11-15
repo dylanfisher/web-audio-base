@@ -33,3 +33,9 @@ export const AUTOMATION_REARM_SECS = AUTOMATION_HORIZON_SECS / 2;
  * AudioParam events for a gesture nobody can hear repeat that fast; this is the ceiling on it.
  */
 export const MAX_AUTOMATION_CYCLES = 64;
+
+/**
+ * The frames the audio thread renders in one block, which Web Audio fixes at 128. An offline
+ * context can be suspended only on a block's boundary, so the render pump stops there.
+ */
+export const RENDER_QUANTUM = 128;

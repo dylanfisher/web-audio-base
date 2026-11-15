@@ -311,6 +311,39 @@ describe("a save", () => {
     await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 2);
     expect(repository.saves).toHaveLength(after + 1);
   });
+
+  it("autosaves nothing on an instrument built without it, and still saves when asked", async () => {
+    vi.useFakeTimers();
+    const repository = repositoryDouble();
+    const instrument = createInstrument(manualClock(), () => blobEngine(), {
+      repository,
+      autosave: false,
+    });
+    await instrument.ready;
+    instrument.send({ t: "source.add", source: "a", name: "A" });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 2);
+    expect(repository.saves).toHaveLength(0);
+    instrument.send({ t: "session.save" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(repository.saves).toHaveLength(1);
+  });
+});
+
+describe("a snapshot", () => {
+  it("is the session and exactly the bytes it names, once its loads have landed", async () => {
+    const { repository, instrument } = await persisted();
+    repository.bytes.set("one", new Blob(["one"]));
+    repository.bytes.set("other", new Blob(["other"]));
+    instrument.send({ t: "source.load", source: "a", ref: { blobId: "one" } });
+    const { session, blobs } = await instrument.snapshot();
+    expect(session.sources.a?.source).toEqual({ blobId: "one" });
+    expect([...blobs.keys()]).toEqual(["one"]);
+  });
+
+  it("is refused with no storage to read the bytes from", async () => {
+    const instrument = createInstrument(manualClock(), () => silentEngine());
+    await expect(instrument.snapshot()).rejects.toThrow(/no persistence/u);
+  });
 });
 
 // One case list over one shared fixture: its length is how many cases there are.

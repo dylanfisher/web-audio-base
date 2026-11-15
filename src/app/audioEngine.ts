@@ -114,6 +114,18 @@ export type Engine = {
   prepareRestore(session: Session, read: BlobReader): Promise<PreparedRestore>;
 };
 
+/**
+ * The engine as its own host holds it: the contract, plus the two things only a host that drives
+ * its own clock asks for. An offline render fires no interval and hears no report until it lets
+ * the main thread run, so its pump does both by hand (0005, 0006).
+ */
+export type AudioEngine = Engine & {
+  /** Arm every lane each voice and the master hold across the horizon from where the clock is. */
+  armAutomation(): void;
+  /** Resolves once every voice's reporter has received every plan and returned every report. */
+  syncReports(): Promise<void>;
+};
+
 /** One stored blob's bytes, fresh for this caller (a decode detaches them), or null for none. */
 export type BlobReader = (id: BlobId) => Promise<ArrayBuffer | null>;
 

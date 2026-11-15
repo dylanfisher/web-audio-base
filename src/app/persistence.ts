@@ -38,6 +38,11 @@ export type PersistenceHost = {
   bus: Runtime["bus"];
   history: SessionHistory;
   repository: SessionRepository | null;
+  /**
+   * Whether a store write schedules a save. An offline render's instrument keeps none: its storage
+   * is discarded with it, and a save landing mid-render would put an event in its stream.
+   */
+  autosave: boolean;
   /** The facade's serial chain, which restores and saves share. */
   onTail: <T>(work: () => Promise<T>) => Promise<T>;
   /** One command run straight through the reducer, for hydration. */
@@ -133,7 +138,7 @@ export function createPersistence(host: PersistenceHost) {
    * transport write starts a timer that finds nothing durable moved.
    */
   const scheduleAutosave = (): void => {
-    if (repository === null || held || unread) return;
+    if (repository === null || !host.autosave || held || unread) return;
     cancelAutosave();
     autosaveTimer = setTimeout(() => {
       autosaveTimer = null;

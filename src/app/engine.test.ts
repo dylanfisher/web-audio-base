@@ -12,10 +12,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyMasterPeek } from "@/audio/context";
 import { emptySourcePeek } from "@/audio/sourcePeek";
 import { hostContext } from "@/audio/sourceDouble";
-import { LOOKAHEAD_SECS } from "@/audio/transport";
+import { AUTOMATION_REARM_SECS, LOOKAHEAD_SECS } from "@/audio/transport";
 import { GEN_SECS } from "@/lib/waveform";
 
-import type { Engine } from "./audioEngine";
+import type { AudioEngine } from "./audioEngine";
 import { manualClock } from "./clock";
 import { createAudioEngine } from "./engine";
 import type { Event } from "./events";
@@ -27,7 +27,7 @@ import { createInstrument } from "./facade";
 function fixture(resume: (() => Promise<void>) | null = null) {
   const host = hostContext();
   vi.stubGlobal("AudioWorkletNode", host.Reporter);
-  const engines: Engine[] = [];
+  const engines: AudioEngine[] = [];
   const instrument = createInstrument(manualClock(), (store, emit) => {
     const built = createAudioEngine(host.context, store, emit, resume);
     engines.push(built);
@@ -436,5 +436,52 @@ describe("a lane through the real graph", () => {
     expect(aimed.has(1.5)).toBe(true);
     // The session keeps the gesture; only the graph hears it squeezed.
     expect(instrument.probe().master.effects[0]?.automation["trim.gain"]?.at(-1)?.value).toBe(2);
+  });
+});
+
+describe("what an offline host asks of the engine", () => {
+  it("arms every lane it holds, a source's and the master's, on demand", () => {
+    vi.useFakeTimers();
+    const { host, instrument, engine, confirmStart } = fixture();
+    const lane = [
+      { at: 0, value: 0 },
+      { at: 1, value: 2 },
+    ];
+    instrument.send({ t: "effect.add", source: "a", id: "t", effect: "trim" });
+    const onSource = host.gains.at(-1);
+    instrument.send({ t: "effect.add", source: null, id: "bus", effect: "trim" });
+    const onMaster = host.gains.at(-1);
+    for (const source of ["a", null]) {
+      const instance = source === null ? "bus" : "t";
+      instrument.send({ t: "automation.set", source, instance, param: "trim.gain", points: lane });
+    }
+    instrument.send({ t: "source.play", source: "a" });
+    confirmStart();
+    const armed = () => [onSource?.gain.ramps.length ?? 0, onMaster?.gain.ramps.length ?? 0];
+    const before = armed();
+    // No interval fires while an offline context renders, so the clock moves with no tick.
+    host.now(AUTOMATION_REARM_SECS);
+    engine.armAutomation();
+    const after = armed();
+    vi.useRealTimers();
+    expect(after[0]).toBeGreaterThan(before[0] ?? 0);
+    expect(after[1]).toBeGreaterThan(before[1] ?? 0);
+  });
+
+  it("says the reports are in only once every voice's reporter has answered", async () => {
+    const { host, instrument, engine } = fixture();
+    instrument.send({ t: "source.add", source: "b", name: "B" });
+    let drained = false;
+    const synced = (async () => {
+      await engine.syncReports();
+      drained = true;
+    })();
+    const [first, second] = host.reporters;
+    first?.answerSyncs();
+    await settle();
+    expect(drained).toBe(false);
+    second?.answerSyncs();
+    await synced;
+    expect(drained).toBe(true);
   });
 });
