@@ -201,6 +201,21 @@ describe("an ingest", () => {
     await expect(instrument.ingest(new File(["text"], "notes.txt"))).rejects.toThrow(/notes\.txt/u);
     expect(repository.bytes.size).toBe(1);
   });
+
+  it("refuses anything that is not a File by saying so, before reading a name off it", async () => {
+    const { repository, instrument } = await persisted();
+    // A console caller's likeliest slip: a path, which the type does not stop at runtime.
+    const path: unknown = "/Users/me/take.wav";
+    // oxlint-disable-next-line no-unsafe-type-assertion -- the wrong argument is the case
+    await expect(instrument.ingest(path as File)).rejects.toThrow(
+      "ingest takes a File, not a string",
+    );
+    // oxlint-disable-next-line no-unsafe-type-assertion -- the wrong argument is the case
+    await expect(instrument.ingestSession(path as File)).rejects.toThrow(
+      "ingestSession takes a File, not a string",
+    );
+    expect(repository.bytes.size).toBe(0);
+  });
 });
 
 // One case list over one shared fixture: its length is how many cases there are.
