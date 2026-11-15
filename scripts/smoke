@@ -12,6 +12,10 @@
 //   - the attach contract's negative half: a page without the flag has no window.base
 //   - the deadline: a drive whose input never comes gives up and names where it was
 //
+// Beside those runs, the browser half: scripts/smoke.d/, one file per scenario, each holding its
+// own commands, thresholds, assertions and claim. ./smoke.d/browser.js lists them in the order the
+// pages are driven.
+//
 //   ./scripts/smoke --bless   rewrite the golden from this run, for a difference you meant. Never
 //                             run it to make the gate green: a golden nobody read asserts nothing.
 //
@@ -46,6 +50,9 @@ const { LOOKAHEAD_SECS, RENDER_QUANTUM } = await import("../src/audio/transport.
 // compares one with it.
 const { compareFingerprints } = await import("../src/lib/fingerprint.ts");
 const { WAV_BYTES_PER_SAMPLE, WAV_HEADER_BYTES } = await import("../src/lib/wav.ts");
+// The browser half reads src/ too, so it loads through the same hook.
+const { AudioDeviceGone } = await import("./smoke.d/audioDevice.js");
+const { browserSmoke } = await import("./smoke.d/browser.js");
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bless = process.argv.includes("--bless");
@@ -118,12 +125,19 @@ const built = spawnSync(join(ROOT, "node_modules/.bin/vite"), ["build", "--logLe
 });
 if (built.status !== 0) fail(`the preview build failed\n${built.stdout}${built.stderr}`);
 
-const [paramRun, sourceRun, renderRun, negative, stalled] = await Promise.all([
+const [paramRun, sourceRun, renderRun, negative, stalled, browserRun] = await Promise.all([
   drive("fixtures/param-smoke.jsonl"),
   drive("fixtures/source-smoke.jsonl"),
   drive("--render", String(RENDER_SECS), "--out", exportPath, "fixtures/render-smoke.jsonl"),
   drive("--expect-no-attach"),
   stalledDrive(),
+  // Caught rather than thrown: the failing lane has printed what it had, and a rejection here
+  // would lose the drive runs' assertions with it. The sentinel fails the run where it is read.
+  browserSmoke(ROOT).catch((error) => ({
+    failed: String(error.message ?? error).split("\n")[0],
+    // The machine, not a lane: there is no page printed above to send a reader to (0013).
+    deviceGone: error instanceof AudioDeviceGone,
+  })),
 ]);
 
 /** Split a finished run's output into the event stream, the probes and the peeks. */
@@ -326,5 +340,16 @@ if (stalled.status === 0 || gaveUp === null) {
   fail(`a stalled drive did not stop at its deadline: exited ${stalled.status}\n${stalled.stderr}`);
 }
 report(`a drive given input that never came gave up at its deadline while ${gaveUp[1]}`);
+
+// The browser half's claims, appended where its result is read: they were made while the drive
+// runs above were still going, and the summary reads in the order the assertions do.
+if (browserRun?.failed !== undefined) {
+  fail(
+    browserRun.deviceGone
+      ? `browser smoke: ${browserRun.failed}`
+      : `browser smoke: ${browserRun.failed}; the failing lane's ring and probe are printed above`,
+  );
+}
+claims.push(...browserRun);
 
 console.log(claims.join("\n"));

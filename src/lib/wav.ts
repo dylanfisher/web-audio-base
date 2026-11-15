@@ -6,7 +6,7 @@ import { assertBuffer } from "./channels";
 import { clamp } from "./range";
 
 /** Bits per sample. 16 because the point of this file is that anything can open the result. */
-const WAV_BITS = 16;
+export const WAV_BITS = 16;
 /** Bytes occupied by one channel's sample. Derived once from the format's bit depth. */
 export const WAV_BYTES_PER_SAMPLE = WAV_BITS / 8;
 /** Codes per unit of amplitude: what a sample of magnitude 1 is written as. */

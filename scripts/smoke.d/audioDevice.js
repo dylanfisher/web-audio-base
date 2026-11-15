@@ -78,3 +78,10 @@ export const stoppedByDevice = async (page, deviceLost) => {
   const at = await clockIsStopped(page).catch(() => null);
   return at === null ? null : `the clock stopped at ${at}s`;
 };
+
+/**
+ * A page abandoned because the machine's audio went away, rather than because it read the page and
+ * disagreed with it. It carries the whole sentence, and nothing prints the page beside it: a probe
+ * of a page whose clock is stopped says the same thing in three hundred lines.
+ */
+export class AudioDeviceGone extends Error {}
