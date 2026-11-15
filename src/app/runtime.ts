@@ -7,6 +7,7 @@
 import type { SessionStore } from "@/state/store";
 
 import type { Engine } from "./audioEngine";
+import type { GroupedEditCommand } from "./commands";
 import type { EventBody } from "./events";
 
 export type Runtime = {
@@ -16,4 +17,11 @@ export type Runtime = {
   engine: Engine | null;
   /** Put the elapsed run `probe().at` reads back to nought. */
   rewind(): void;
+  /** Restore the previous or next checkpoint through the graph (0010). */
+  historyUndo(): Promise<void>;
+  historyRedo(): Promise<void>;
+  /** Run an ordered list of durable edits as one history entry, rolled back whole on a failure. */
+  historyGroup(commands: GroupedEditCommand[]): Promise<void>;
+  /** Close the history entry a drag was moving: the hand let go. */
+  historyEndGesture(): void;
 };

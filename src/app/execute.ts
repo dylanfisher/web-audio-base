@@ -35,7 +35,7 @@ import { audio, refuseUnloaded } from "./refusals";
 import type { Runtime } from "./runtime";
 // The one dispatch reaches every subject's reducers, one import each: the count is the subjects.
 // oxlint-disable-next-line import/max-dependencies
-import { assertDurableEdit, isDurableEdit, isRackAddressed } from "./wire";
+import { assertGroupedEdit, isGroupableEdit, isRackAddressed } from "./wire";
 
 /**
  * The source a command names, proved to be held. There is no registry of source ids, so the
@@ -164,14 +164,18 @@ function setParam(cmd: Extract<Command, { t: "param.set" }>, rt: Runtime): void 
   });
 }
 
+/**
+ * Runs one command. A command whose work outlives the call (a restore, a group) answers with the
+ * promise of it, which the facade waits on before what it records and reports.
+ */
 // The one dispatch table: one case per command, so splitting it would create a second.
 // oxlint-disable-next-line max-lines-per-function
-export function execute(cmd: Command, rt: Runtime): void {
+export function execute(cmd: Command, rt: Runtime): void | Promise<void> {
   // Commands arrive as parsed JSON from outside the type system, so these checks are the guard,
   // not a second one. Malformed input throws. The shape first, then the door: a command for a
   // source the session does not hold is malformed input too, except the one whose purpose is to
   // name a source that is not there yet.
-  if (isDurableEdit(cmd)) assertDurableEdit(cmd);
+  if (isGroupableEdit(cmd)) assertGroupedEdit(cmd);
   // Null is the master's rack address, which is no source and is never in the list. A command
   // that is not a rack's names a source, so null there names nothing, which is refused on the log
   // before any question about a host is asked, so it reads the same with a graph or without.
@@ -189,7 +193,15 @@ export function execute(cmd: Command, rt: Runtime): void {
     // holding this drag's moves, and pays for the last of them now (0003).
     case "gesture.end":
       rt.engine?.endGesture();
+      // And history's side: the drag's entry stops moving, so the next move opens one (0010).
+      rt.historyEndGesture();
       return;
+    case "history.group":
+      return rt.historyGroup(cmd.commands);
+    case "history.undo":
+      return rt.historyUndo();
+    case "history.redo":
+      return rt.historyRedo();
     case "source.add":
       createSource(cmd, rt);
       return;

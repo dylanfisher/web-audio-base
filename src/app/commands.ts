@@ -72,8 +72,22 @@ export type DurableEditCommand =
   // `index` is the slot it lands on, clamped into the rack the way a value is clamped.
   | { t: "effect.reorder"; source: RackId; instance: EffectInstanceId; index: number };
 
+/**
+ * The durable commands a `history.group` may hold, which is every one this build has: the
+ * commands that are a group under another name, or that re-root history, are durable but stand
+ * alone (src/app/wire.ts), because a group inside a group is not one entry.
+ */
+export type GroupedEditCommand = DurableEditCommand;
+
 export type Command =
   | DurableEditCommand
+  // One history entry for an ordered list of durable edits, run in order and rolled back whole
+  // when one of them fails, with none of their events published (0010).
+  | { t: "history.group"; commands: GroupedEditCommand[] }
+  // A whole checkpoint back or forward, restored through the graph rather than reversed command
+  // by command; a source that was playing keeps playing (0010).
+  | { t: "history.undo" }
+  | { t: "history.redo" }
   // Transport, not durable shape: a playhead is where a source is reading, so it enters neither
   // history nor the session. No start is reported here: the graph reports it when sound begins.
   | { t: "source.play"; source: SourceId }
@@ -91,8 +105,8 @@ export type Command =
   // durable moves and no playhead: there is no parameter that means "forget what you hold".
   | { t: "session.silence" }
   // A hand let go. It closes whatever the gesture it ends had open (a rebuild a plugin owes,
-  // 0003); sent with nothing open it changes nothing, so a replayed file never has to know what
-  // was held.
+  // 0003, and the history entry a drag was moving, 0010); sent with nothing open it changes
+  // nothing, so a replayed file never has to know what was held.
   | { t: "gesture.end" };
 
 /**

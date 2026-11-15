@@ -36,8 +36,20 @@ its checkpoints name stay reachable against storage GC (`blobIds`).
   continuing commit holds that call, and the ledger spends it at the next boundary. The facade
   calls `settleFor` before it executes, because the held call reads the store. A checkpoint that
   `record` takes is never copied; what the constructor gets and what undo hands out are copied.
+- **A group is one entry** (`history.group`). Its commands are checked before any of them runs.
+  Its events are held until all of them have taken, and an error any of them would log fails the
+  whole group. A failed group is rolled back to a snapshot taken before it, landed the way an undo is. The rollback graph is
+  built only on that failure path. Commands sent after a group wait for it. A group about one value
+  opens the gesture that the rest of the drag joins (`groupGesture`). The wire classes say which
+  durable commands a group may hold (`group`) and which stand alone (`alone`).
+- **A newer intent wins.** Every durable edit, group and restore bumps one counter. A restore
+  whose graph was prepared before a later edit discards it, lands nowhere and says so on the log.
+  A successful group bumps the counter too, but leaves loads in flight alone.
 - **A restart is not a stop.** `commit(restarting)` tears down the voices of the sources the caller
-  is about to play again, and they report nothing (0006).
+  is about to play again, and they report nothing (0006). The facade carries each playing source
+  whose sound the target leaves unchanged (`src/app/restorePositions.ts`): it seeks the new voice
+  to the old playhead and plays it. A source whose sound changes, or that was paused, comes back
+  stopped.
 
 ## Alternatives considered
 
@@ -55,3 +67,8 @@ its checkpoints name stay reachable against storage GC (`blobIds`).
 A new durable field needs its stage in `restore.ts` and its step in `restoreVoice`, or an undo
 loses it. History costs up to 100 sessions of memory. A blob stays stored while any checkpoint
 names it.
+
+## Amendments
+
+- 2026-11-15: step 4b wired the ledger into the facade. Groups, the newer-intent rule and the
+  carried playheads above were added then.
