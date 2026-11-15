@@ -409,3 +409,32 @@ describe("racks through the real graph", () => {
     expect(JSON.stringify(instrument.state.getState())).toBe(session);
   });
 });
+
+describe("a lane through the real graph", () => {
+  it("is armed on the master's clock squeezed into its window", () => {
+    const { host, instrument } = fixture();
+    instrument.send({ t: "effect.add", source: null, id: "bus", effect: "trim" });
+    const trim = host.gains.at(-1);
+    instrument.send({
+      t: "automation.set",
+      source: null,
+      instance: "bus",
+      param: "trim.gain",
+      points: [
+        { at: 0, value: 0 },
+        { at: 1, value: 2 },
+      ],
+    });
+    instrument.send({
+      t: "automation.bounds",
+      source: null,
+      instance: "bus",
+      param: "trim.gain",
+      bounds: { min: 0.5, max: 1.5 },
+    });
+    const aimed = new Set(trim?.gain.ramps.map(([value]) => value));
+    expect(aimed.has(1.5)).toBe(true);
+    // The session keeps the gesture; only the graph hears it squeezed.
+    expect(instrument.probe().master.effects[0]?.automation["trim.gain"]?.at(-1)?.value).toBe(2);
+  });
+});

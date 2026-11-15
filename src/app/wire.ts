@@ -5,7 +5,8 @@
  */
 import { assertEffectInstanceId } from "@/audio/effects/contract";
 import { isEffectId } from "@/audio/effects/registry";
-import { PARAMS } from "@/audio/params";
+import { isAutomationParam, PARAMS, type AutomationParamId } from "@/audio/params";
+import { normalizeAutomationLane } from "@/lib/automation";
 import { assertDurableText, finite, flag, isRecord } from "@/lib/guards";
 import { assertSourceRef } from "@/lib/source";
 import { assertRackId, assertSourceId } from "@/state/store";
@@ -29,6 +30,9 @@ const COMMAND_HISTORY = {
   "source.mute": "durable",
   "source.rename": "durable",
   "param.set": "durable",
+  "automation.set": "durable",
+  "automation.span": "durable",
+  "automation.bounds": "durable",
   "effect.add": "durable",
   "effect.bypass": "durable",
   "effect.remove": "durable",
@@ -71,6 +75,9 @@ type RackAddressed = {
  */
 const RACK_ADDRESSED = {
   "param.set": true,
+  "automation.set": true,
+  "automation.span": true,
+  "automation.bounds": true,
   "effect.add": true,
   "effect.bypass": true,
   "effect.remove": true,
@@ -87,6 +94,17 @@ export const isRackAddressed = (t: Command["t"]): boolean => Object.hasOwn(RACK_
 function assertListIndex(value: unknown, what: string): void {
   if (typeof value !== "number" || !Number.isInteger(value))
     throw new TypeError(`${what} index is not an integer: ${String(value)}`);
+}
+
+/** A lane command's parameter, which must take a lane, and the instance it may name. */
+function assertLaneAddress(
+  raw: Record<string, unknown>,
+  t: string,
+): asserts raw is Record<string, unknown> & { param: AutomationParamId } {
+  if (!isAutomationParam(raw.param)) {
+    throw new TypeError(`param does not support automation: ${String(raw.param)}`);
+  }
+  if (raw.instance !== undefined) assertEffectInstanceId(raw.instance, `${t} instance`);
 }
 
 /**
@@ -129,6 +147,29 @@ export function assertDurableEdit(command: unknown): asserts command is DurableE
       // clamp() downstream is Math.min and Math.max, which pass NaN straight through to the store
       // and the log, where it serializes to null.
       finite(raw.value, "param value");
+      return;
+    case "automation.set":
+      assertLaneAddress(raw, raw.t);
+      normalizeAutomationLane(raw.points, PARAMS[raw.param]);
+      return;
+    case "automation.span":
+      assertLaneAddress(raw, raw.t);
+      // Clamped downstream the way a value is, but zero and below are not a short lane: a span
+      // of nothing is no length to stretch to.
+      if (finite(raw.span, "automation span") <= 0) {
+        throw new RangeError(`automation span is not positive: ${String(raw.span)}`);
+      }
+      return;
+    case "automation.bounds":
+      assertLaneAddress(raw, raw.t);
+      // Null is the whole of "unbounded". Anything else is two finite ends; their order and reach
+      // are the reducer's to settle, the way a value is clamped there.
+      if (raw.bounds !== null) {
+        if (!isRecord(raw.bounds))
+          throw new TypeError("automation bounds is not an object or null");
+        finite(raw.bounds.min, "automation bounds min");
+        finite(raw.bounds.max, "automation bounds max");
+      }
       return;
     case "effect.add":
       if (!isEffectId(raw.effect)) throw new TypeError(`unknown effect: ${String(raw.effect)}`);
