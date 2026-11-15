@@ -23,7 +23,8 @@ export type SourceReport = {
   started(at: number, offset: number): void;
   /**
    * `held` is where the playhead came to rest, in buffer seconds, for a pause: the position the
-   * next play resumes from. Null for every other reason.
+   * next play resumes from. Null for every other reason. `at` is the audio time the buffer ran out,
+   * for an `ended`; null for a stop a command made, which happens when the command runs.
    */
-  stopped(reason: StopReason, held: number | null): void;
+  stopped(reason: StopReason, held: number | null, at: number | null): void;
 };

@@ -109,12 +109,12 @@ export function createAudioEngine(
         patchSource(store, source, { playing: true, paused: null });
         emit({ t: "source.started", source, offset }, at);
       },
-      stopped: (reason, held) => {
+      stopped: (reason, held, at) => {
         // A voice torn down under a source the caller plays again at once is the stop half of a
         // restart, and a restart is not a stop (0006).
         if (restarting === source) return;
         patchSource(store, source, { playing: false, paused: held });
-        emit({ t: "source.stopped", source, reason });
+        emit({ t: "source.stopped", source, reason }, at ?? undefined);
       },
     });
   };

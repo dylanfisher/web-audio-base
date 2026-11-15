@@ -17,7 +17,9 @@ A source's voice (`createSourceVoice`, `src/audio/source.ts`) posts each plan
 (`{id, startTime, offset, endsAt}`) to one worklet, `source-reporter`, which reports `started` at
 the plan's start and `ended` at the instant its buffer runs out, each once and stamped with the
 plan's own time, never the block's. The voice turns those into `SourceReport.started` and
-`stopped("ended")`; no main-thread timer or source `ended` event reports either.
+`stopped("ended")`; no main-thread timer or source `ended` event reports either. The events
+keep those stamps: `source.started` and an ended `source.stopped` are stamped with the reporter's
+time, and a stop a command made is stamped when the command ran.
 
 - **Reports carry the plan id**, and the voice drops one for a plan it no longer holds: the audio
   clock runs ahead of the main thread, so a report can be in flight across a halt.
@@ -55,3 +57,8 @@ plan's own time, never the block's. The voice turns those into `SourceReport.sta
 Because starts and stops pair, the tier above can write a source's "playing" from the reports
 alone: true on `started`, false on `stopped`. A host that creates a context loads the worklets
 first and connects each voice's reporter node so the audio thread pulls it.
+
+## Amendments
+
+- 2026-11-15: an ended `source.stopped` carries the reporter's stamp. It had been stamped by the
+  main thread when the report arrived, unlike the `started` it pairs with.
