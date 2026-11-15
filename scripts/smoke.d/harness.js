@@ -11,8 +11,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
  */
 export const WAIT_MS = 15_000;
 
-/** How long the parity render is: long enough for its lane to rise through two windows. */
+/** How long the parity render is (and the short renders that share its windows). */
 export const PARITY_RENDER_SECS = 0.25;
+/** How long a render that arranges a rack is: three windows past the lookahead and then some. */
+export const RACK_RENDER_SECS = 0.4;
 
 /**
  * A failed assertion inside the browser half. Thrown rather than exited on: the drive runs beside
@@ -47,4 +49,28 @@ export const report = (claim) => {
   const claims = lane.getStore();
   if (claims === undefined) throw new Error(`a claim made outside a lane: ${claim}`);
   claims.push(claim);
+};
+
+/**
+ * How many live instances of a prototype the heap holds: three CDP calls, and one release that
+ * matters more than the three. `Runtime.queryObjects` hands back an array holding every object it
+ * found, and that array is itself a strong reference: left unreleased, it would make the next
+ * count wrong by exactly the objects this one asked about.
+ */
+export const liveCount = async (cdp, expression) => {
+  const { result } = await cdp.send("Runtime.evaluate", { expression });
+  let objects;
+  try {
+    ({ objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: result.objectId }));
+    const counted = await cdp.send("Runtime.callFunctionOn", {
+      objectId: objects.objectId,
+      functionDeclaration: "function () { return this.length }",
+      returnByValue: true,
+    });
+    return counted.result.value;
+  } finally {
+    if (objects !== undefined)
+      await cdp.send("Runtime.releaseObject", { objectId: objects.objectId });
+    await cdp.send("Runtime.releaseObject", { objectId: result.objectId });
+  }
 };
