@@ -88,6 +88,24 @@ export type EventBody =
       from: number;
       to: number;
     }
+  // A copy made, named by what it copied and what it became.
+  | { t: "source.duplicated"; source: SourceId; to: SourceId }
+  | {
+      t: "effect.duplicated";
+      source: RackId;
+      instance: EffectInstanceId;
+      to: EffectInstanceId;
+      effect: EffectId;
+    }
+  // `index` is the slot it landed on in the rack it joined.
+  | {
+      t: "effect.moved";
+      from: RackId;
+      to: RackId;
+      instance: EffectInstanceId;
+      effect: EffectId;
+      index: number;
+    }
   | { t: "session.rewound" }
   // A checkpoint restored. What it changed is the session itself, which probe() reads.
   | { t: "history.undone" }

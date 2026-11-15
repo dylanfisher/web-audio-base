@@ -29,7 +29,7 @@ import {
   type SourceId,
 } from "@/state/store";
 
-import type { Command, DurableEditCommand } from "./commands";
+import type { Command, GroupedEditCommand } from "./commands";
 
 /**
  * One owner's lanes as the commands that put them there, in its declared parameter order, and
@@ -40,8 +40,8 @@ function laneCommands<Id extends ParamId>(
   instance: EffectInstanceId | null,
   ids: readonly Id[],
   automation: Partial<Record<Id, AutomationLane>>,
-): DurableEditCommand[] {
-  return ids.flatMap((param): DurableEditCommand[] => {
+): GroupedEditCommand[] {
+  return ids.flatMap((param): GroupedEditCommand[] => {
     const points = automation[param];
     if (points === undefined) return [];
     return [
@@ -61,8 +61,8 @@ function boundsCommands<Id extends ParamId>(
   instance: EffectInstanceId | null,
   ids: readonly Id[],
   laneBounds: Partial<Record<Id, LaneBounds>>,
-): DurableEditCommand[] {
-  return ids.flatMap((param): DurableEditCommand[] => {
+): GroupedEditCommand[] {
+  return ids.flatMap((param): GroupedEditCommand[] => {
     const window = laneBounds[param];
     if (window === undefined) return [];
     return [
@@ -78,19 +78,19 @@ function boundsCommands<Id extends ParamId>(
 }
 
 /** One stage of a rack's restoration, addressed by the rack, so a source and the master share it. */
-type RackStage = (rack: RackId, effects: readonly SessionEffect[]) => DurableEditCommand[];
+type RackStage = (rack: RackId, effects: readonly SessionEffect[]) => GroupedEditCommand[];
 
 // The rack half of the order, written once. An instance's values follow its addition, its bypass
 // follows both, its lanes follow the value each hands back to, and a window follows its lane.
 // Only what differs from a fresh instance is said: a fresh one is unbypassed and holds no lane.
 const RACK_STAGES = {
   add: (rack, effects) =>
-    effects.flatMap((entry): DurableEditCommand[] => [
+    effects.flatMap((entry): GroupedEditCommand[] => [
       { t: "effect.add", source: rack, id: entry.id, effect: entry.effect },
     ]),
   params: (rack, effects) =>
     effects.flatMap((entry) =>
-      effectParamIds(entry.effect).map((param): DurableEditCommand => ({
+      effectParamIds(entry.effect).map((param): GroupedEditCommand => ({
         t: "param.set",
         source: rack,
         instance: entry.id,
@@ -101,7 +101,7 @@ const RACK_STAGES = {
   bypass: (rack, effects) =>
     effects
       .filter((entry) => entry.bypassed)
-      .map((entry): DurableEditCommand => ({
+      .map((entry): GroupedEditCommand => ({
         t: "effect.bypass",
         source: rack,
         instance: entry.id,
@@ -118,7 +118,7 @@ const RACK_STAGES = {
 } satisfies Record<string, RackStage>;
 
 /** The whole of one rack's restoration. The master's is exactly this, addressed with null. */
-const rackRestorationCommands: RackStage = (rack, effects) => [
+export const rackRestorationCommands: RackStage = (rack, effects) => [
   ...RACK_STAGES.add(rack, effects),
   ...RACK_STAGES.params(rack, effects),
   ...RACK_STAGES.bypass(rack, effects),
@@ -127,7 +127,7 @@ const rackRestorationCommands: RackStage = (rack, effects) => [
 ];
 
 /** One stage of one source's restoration. */
-type Stage = (source: SourceId, stored: SessionSource) => DurableEditCommand[];
+type Stage = (source: SourceId, stored: SessionSource) => GroupedEditCommand[];
 
 // The order, written once: a value follows the sound it shapes, an instance's values follow the
 // instance, a lane follows the value it hands back to, a window follows its lane (0005), and the
@@ -151,6 +151,12 @@ const STAGES: readonly Stage[] = [
   (source, stored) => RACK_STAGES.bounds(source, stored.effects),
   (source, stored) => (stored.muted ? [{ t: "source.mute", source, muted: true }] : []),
 ];
+
+/** One source built from one stored entry, in the stage order: the expansion a copy replays. */
+export const sourceRestorationCommands = (
+  source: SourceId,
+  stored: SessionSource,
+): GroupedEditCommand[] => STAGES.flatMap((stage) => stage(source, stored));
 
 /**
  * A stored session built from an empty one: every source added in the list's order, then each

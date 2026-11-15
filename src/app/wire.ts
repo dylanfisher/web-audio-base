@@ -46,6 +46,9 @@ const COMMAND_HISTORY = {
   "effect.remove": "group",
   "effect.reorder": "group",
   "session.import": "alone",
+  "source.duplicate": "alone",
+  "effect.duplicate": "alone",
+  "effect.move": "alone",
   "source.play": "none",
   "source.play.toggle": "none",
   "source.pause": "none",
@@ -72,6 +75,16 @@ function historyClassOf(value: unknown): "group" | "alone" | "none" {
 export const isDurableEdit = (command: Command): command is DurableEditCommand =>
   historyClassOf(command.t) !== "none";
 
+/**
+ * The commands that are a group under another name: each expands into ordinary commands and ends
+ * through `history.group`, so the facade runs every one of them behind the same gate.
+ */
+export const expandsIntoGroup = (command: Command): boolean =>
+  command.t === "history.group" ||
+  command.t === "source.duplicate" ||
+  command.t === "effect.duplicate" ||
+  command.t === "effect.move";
+
 /** Whether a group may hold this command, which is also whether its shape is checked here. */
 export const isGroupableEdit = (command: Command): command is GroupedEditCommand =>
   historyClassOf(command.t) === "group";
@@ -80,11 +93,10 @@ export const isGroupableEdit = (command: Command): command is GroupedEditCommand
  * Which durable commands take a rack address rather than a source's id, read off the union
  * itself: a command whose `source` admits null is one the master may be named on.
  */
+type Addressed = Extract<DurableEditCommand, { source: unknown }>;
 type RackAddressed = {
-  [T in GroupedEditCommand["t"]]: null extends Extract<GroupedEditCommand, { t: T }>["source"]
-    ? T
-    : never;
-}[GroupedEditCommand["t"]];
+  [T in Addressed["t"]]: null extends Extract<Addressed, { t: T }>["source"] ? T : never;
+}[Addressed["t"]];
 
 /**
  * And the list itself, checked against that type both ways: `satisfies` refuses a name that is
@@ -99,6 +111,7 @@ const RACK_ADDRESSED = {
   "effect.bypass": true,
   "effect.remove": true,
   "effect.reorder": true,
+  "effect.duplicate": true,
 } as const satisfies Record<RackAddressed, true>;
 
 /** Whether a command may name the master: the one question the door asks of a null address. */
@@ -216,4 +229,30 @@ export function assertGroupedEdit(command: unknown): asserts command is GroupedE
 export function assertGroupedEdits(commands: unknown): asserts commands is GroupedEditCommand[] {
   if (!Array.isArray(commands)) throw new TypeError("history.group commands must be an array");
   for (const command of commands) assertGroupedEdit(command);
+}
+
+/**
+ * The wire validation of a durable command that stands alone. A shape check only, like
+ * `assertGroupedEdit`; an import's handle is the facade's to check, since only it holds the
+ * staged archives.
+ */
+export function assertAloneEdit(command: DurableEditCommand): void {
+  const raw: unknown = command;
+  if (!isRecord(raw)) throw new TypeError("command is not an object");
+  switch (raw.t) {
+    case "source.duplicate":
+      assertSourceId(raw.to, "source.duplicate to");
+      assertListIndex(raw.index, "source.duplicate");
+      assertDurableText(raw.name, "source.duplicate name");
+      return;
+    case "effect.duplicate":
+      assertEffectInstanceId(raw.instance, "effect.duplicate instance");
+      assertEffectInstanceId(raw.id, "effect.duplicate id");
+      return;
+    case "effect.move":
+      assertRackId(raw.from, "effect.move from");
+      assertRackId(raw.to, "effect.move to");
+      assertEffectInstanceId(raw.instance, "effect.move instance");
+      assertListIndex(raw.index, "effect.move");
+  }
 }

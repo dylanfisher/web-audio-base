@@ -125,6 +125,27 @@ describe("a blob load", () => {
     expect(instrument.probe().sources.a?.source).toEqual({ blobId: "one" });
   });
 
+  it("lands though another source was duplicated while it decoded", async () => {
+    let release: (() => void) | undefined;
+    const { repository, instrument } = await persisted();
+    instrument.send({ t: "source.add", source: "b", name: "B" });
+    repository.bytes.set("one", new Blob(["one"]));
+    repository.blob = (id) =>
+      new Promise((resolve) => {
+        release = () => {
+          resolve(repository.bytes.get(id) ?? null);
+        };
+      });
+    instrument.send({ t: "source.load", source: "a", ref: { blobId: "one" } });
+    await turns();
+    instrument.send({ t: "source.duplicate", source: "b", to: "c", index: 2, name: "C" });
+    await turns();
+    release?.();
+    await turns();
+    expect(instrument.probe().sources.a?.source).toEqual({ blobId: "one" });
+    expect(instrument.probe().sourceList.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+  });
+
   it("says why on the log when the bytes are missing, and lands nothing", async () => {
     const { instrument } = await persisted();
     instrument.send({ t: "source.load", source: "a", ref: { blobId: "absent" } });

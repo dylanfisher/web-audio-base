@@ -38,6 +38,13 @@ JSON, and `paramReachable` is the one statement of which pairs a rack can reach.
   module scope, so a value import back would close a loop that throws in the temporal dead zone
   at load. `add` takes the plugin object, which the caller has already looked up.
 
+- **A copy and a move are built through restoration.** `effect.duplicate` makes a new instance
+  under the caller's id, right after the original, holding everything the original holds.
+  `effect.move` carries an instance, id and all, to another rack at an index. A move inside one
+  rack is refused, because that is `effect.reorder`. `source.duplicate` copies a whole source. The
+  copy's rack keeps the original's instance ids, because an id is unique only inside its own rack.
+  Each of the three is one history entry, replayed through the restoration order (0010).
+
 ## Alternatives considered
 
 - **Keying a value by parameter alone**: rejected; two instances of one effect would share it.
@@ -53,3 +60,7 @@ JSON, and `paramReachable` is the one statement of which pairs a rack can reach.
 A new effect's parameters reach defaults, lanes and lookups by being declared. `src/app` checks
 `paramReachable` before writing a value or scheduling a lane, and sends `endGesture` when a hand
 lets go (phase 3).
+
+## Amendments
+
+- 2026-11-15: step 4e added copying and moving instances, and copying a source.

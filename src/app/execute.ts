@@ -8,6 +8,7 @@ import { PARAMS } from "@/audio/params";
 import { finite } from "@/lib/guards";
 import { clamp, snapToStep } from "@/lib/range";
 import { isBlobSource } from "@/lib/source";
+import { sessionSnapshot } from "@/state/session";
 import {
   activateSource,
   addSource,
@@ -26,16 +27,25 @@ import type { Command } from "./commands";
 import {
   addEffect,
   bypassEffect,
+  duplicateEffect,
+  moveEffect,
   patchInstance,
   removeEffect,
   reorderEffect,
   targetOf,
 } from "./effects";
 import { audio, refuseUnloaded } from "./refusals";
-import type { Runtime } from "./runtime";
 // The one dispatch reaches every subject's reducers, one import each: the count is the subjects.
 // oxlint-disable-next-line import/max-dependencies
-import { assertGroupedEdit, isGroupableEdit, isRackAddressed } from "./wire";
+import { sourceRestorationCommands } from "./restore";
+import type { Runtime } from "./runtime";
+import {
+  assertAloneEdit,
+  assertGroupedEdit,
+  isDurableEdit,
+  isGroupableEdit,
+  isRackAddressed,
+} from "./wire";
 
 /**
  * The source a command names, proved to be held. There is no registry of source ids, so the
@@ -124,6 +134,35 @@ function load(cmd: Extract<Command, { t: "source.load" }>, rt: Runtime): void | 
   );
 }
 
+/**
+ * One source again: added under the id and name given, moved to `index`, then built through the
+ * one restoration order, all as one entry. The copy plays nothing, and its rack keeps the
+ * original's instance ids, which are unique inside one rack only (0003, 0010).
+ */
+function duplicateSource(
+  cmd: Extract<Command, { t: "source.duplicate" }>,
+  rt: Runtime,
+): Promise<void> | undefined {
+  const state = rt.store.getState();
+  // Refused here rather than by the `source.add` inside the group, which would report the clash
+  // while the stages behind it rewrote the source already under that id.
+  if (sourceIdsOf(state.sourceList).includes(cmd.to)) {
+    rt.bus.emit({ t: "error", detail: `source.duplicate: source already exists: ${cmd.to}` });
+    return undefined;
+  }
+  const stored = sessionSnapshot(state).sources[cmd.source];
+  if (stored === undefined) throw new Error(`source ${cmd.source} left the snapshot`);
+  return (async () => {
+    await rt.historyGroup([
+      { t: "source.add", source: cmd.to, name: cmd.name },
+      // Straight after the add, which appends.
+      { t: "source.reorder", source: cmd.to, index: cmd.index },
+      ...sourceRestorationCommands(cmd.to, stored),
+    ]);
+    rt.bus.emit({ t: "source.duplicated", source: cmd.source, to: cmd.to });
+  })();
+}
+
 function play(cmd: Extract<Command, { t: "source.play" }>, rt: Runtime): void {
   const engine = audio(rt, cmd.t);
   if (engine === null) return;
@@ -206,6 +245,7 @@ export function execute(cmd: Command, rt: Runtime): void | Promise<void> {
   // source the session does not hold is malformed input too, except the one whose purpose is to
   // name a source that is not there yet.
   if (isGroupableEdit(cmd)) assertGroupedEdit(cmd);
+  else if (isDurableEdit(cmd)) assertAloneEdit(cmd);
   // Null is the master's rack address, which is no source and is never in the list. A command
   // that is not a rack's names a source, so null there names nothing, which is refused on the log
   // before any question about a host is asked, so it reads the same with a graph or without.
@@ -228,6 +268,12 @@ export function execute(cmd: Command, rt: Runtime): void | Promise<void> {
       return;
     case "history.group":
       return rt.historyGroup(cmd.commands);
+    case "source.duplicate":
+      return duplicateSource(cmd, rt);
+    case "effect.duplicate":
+      return duplicateEffect(cmd, rt);
+    case "effect.move":
+      return moveEffect(cmd, rt);
     case "session.import":
       return rt.importArchive(cmd.archive);
     case "history.undo":
