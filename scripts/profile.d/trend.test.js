@@ -2,18 +2,26 @@ import { describe, expect, it } from "vitest";
 
 import { judge, sparkline, TRACKED, trendLines, verdictLine, wantsColour } from "./trend.js";
 
+/** @type {(key: string) => import("./trend.js").Metric | undefined} */
 const metric = (key) => TRACKED.find((one) => one.key === key);
 
-/** A run record shaped the way ./scripts/profile assembles one, with only the keys under test. */
+/**
+ * A run record shaped the way ./scripts/profile assembles one, with only the keys under test.
+ * @type {(metrics: Record<string, unknown>, extra?: object) => import("./trend.js").Run}
+ */
 const run = (metrics, extra = {}) => ({
   at: "2026-08-31T00:00:00.000Z",
   cycles: 20,
   metrics,
   ...extra,
 });
-/** `count` past runs holding one metric flat, which is the history every case here varies from. */
+/**
+ * `count` past runs holding one metric flat, which is the history every case here varies from.
+ * @type {(key: string, value: number, count: number) => import("./trend.js").Run[]}
+ */
 const flat = (key, value, count) => Array.from({ length: count }, () => run({ [key]: value }));
 
+/** @type {(record: import("./trend.js").Run, past: import("./trend.js").Run[]) => string} */
 const plain = (record, past) => trendLines(record, past, { cycles: 20, colour: false }).join("\n");
 
 describe("sparkline", () => {
@@ -106,6 +114,7 @@ describe("trendLines", () => {
   });
 });
 
+/** @type {(record: import("./trend.js").Run, past: import("./trend.js").Run[]) => string} */
 const verdict = (record, past) => verdictLine(record, past, { cycles: 20, colour: false });
 
 describe("verdictLine", () => {

@@ -27,8 +27,20 @@ export const reload = async ({ page, state }) => {
         });
       const request = (made) =>
         new Promise((resolve, reject) => {
-          made.addEventListener("success", () => resolve(made.result), { once: true });
-          made.addEventListener("error", () => reject(made.error), { once: true });
+          made.addEventListener(
+            "success",
+            () => {
+              resolve(made.result);
+            },
+            { once: true },
+          );
+          made.addEventListener(
+            "error",
+            () => {
+              reject(made.error);
+            },
+            { once: true },
+          );
         });
       const probe = base.probe();
       const ring = base.ring();

@@ -7,8 +7,11 @@ import { scanSource } from "./scan.js";
 const EVALUATE = "evaluate";
 const IMPORT = 'import { GEN, other } from "../src/lib/waveform.ts";\n';
 const script = (body, method = EVALUATE) => `${IMPORT}await page.${method}(${body});\n`;
+/** @type {(body: string, method?: string) => string[]} */
 const reads = (body, method) => scanSource(script(body, method)).bad.map(({ name }) => name);
 
+// One flat list of the scanner's pinned cases: the length is how many are pinned, not logic.
+// oxlint-disable-next-line max-lines-per-function
 describe("scanSource", () => {
   it("names an import a closure reads", () => {
     expect(reads("() => GEN")).toEqual(["GEN"]);

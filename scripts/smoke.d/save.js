@@ -29,8 +29,20 @@ export const save = async ({ page, state, wav }) => {
         });
       const request = (made) =>
         new Promise((resolve, reject) => {
-          made.addEventListener("success", () => resolve(made.result), { once: true });
-          made.addEventListener("error", () => reject(made.error), { once: true });
+          made.addEventListener(
+            "success",
+            () => {
+              resolve(made.result);
+            },
+            { once: true },
+          );
+          made.addEventListener(
+            "error",
+            () => {
+              reject(made.error);
+            },
+            { once: true },
+          );
         });
       const unnamed = await base.ingest(
         new File([new Uint8Array(bytes)], "unnamed.wav", { type: "audio/wav" }),

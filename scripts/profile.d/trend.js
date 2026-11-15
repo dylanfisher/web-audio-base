@@ -119,7 +119,10 @@ export const sparkline = (values, cells = SPARK_CELLS) => {
 
 /** @type {(values: number[]) => number} */
 const median = (values) => {
-  const sorted = values.toSorted((a, b) => a - b);
+  // The lint's library, like src/'s ES2022, has no toSorted; the spread is fresh, so sorting it
+  // cannot mutate a caller's value.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
@@ -133,7 +136,9 @@ const median = (values) => {
  */
 /** @type {(value: number, seen: number[], metric: Metric) => { verdict: "worse" | "better" | "steady", middle: number, low: number, high: number, drift: number }} */
 export const judge = (value, seen, metric) => {
-  const ranked = seen.toSorted((a, b) => a - b);
+  // As in `median`: a fresh copy, because there is no toSorted here.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const ranked = [...seen].sort((a, b) => a - b);
   const band = ranked.length >= 5 ? ranked.slice(1, -1) : ranked;
   const middle = median(seen);
   const low = band[0];
