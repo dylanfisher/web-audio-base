@@ -147,6 +147,16 @@ export function addSource(store: SessionStore, source: SourceId, name: string): 
   }));
 }
 
+/** Change what a hand calls one source. The name is the list's, so only the list moves. */
+export function renameSource(store: SessionStore, source: SourceId, name: string): void {
+  store.setState((s) => {
+    if (sourceIndexOf(s.sourceList, source) === -1) throw new Error(`no source ${source}`);
+    return {
+      sourceList: s.sourceList.map((entry) => (entry.id === source ? { id: source, name } : entry)),
+    };
+  });
+}
+
 /**
  * Drop one source and everything the session held for it. Removing the active one activates the
  * source that takes its slot, or nothing when it was the last.

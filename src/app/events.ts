@@ -4,10 +4,22 @@
  * @instead What may be asked of the instrument → src/app/commands.ts. Stamping and delivery →
  *   src/app/bus.ts.
  */
+import type { SourceId } from "@/state/store";
 
 export type EventBody =
+  // A source arriving and leaving are the two facts every other source event depends on.
+  // Removal says nothing about what it held: the log already carried all of it.
+  | { t: "source.added"; source: SourceId; name: string }
+  | { t: "source.removed"; source: SourceId }
+  // From the slot it held to the slot it landed on.
+  | { t: "source.reordered"; source: SourceId; from: number; to: number }
+  | { t: "source.activated"; source: SourceId }
+  // Said as the state the source is now in, never as the press that changed it.
+  | { t: "source.mute.changed"; source: SourceId; muted: boolean }
+  | { t: "source.renamed"; source: SourceId; name: string }
   // A scheduling deadline missed. Never swallowed, always on the log.
-  { t: "xrun"; detail: string } | { t: "error"; detail: string };
+  | { t: "xrun"; detail: string }
+  | { t: "error"; detail: string };
 
 export type Event = {
   /** Monotonic and gapless: a hole means the ring dropped something. */
