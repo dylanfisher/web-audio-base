@@ -11,18 +11,18 @@ import { applyFades, assertFadeSecs } from "@/lib/fade";
 import { fingerprint, type Fingerprint } from "@/lib/fingerprint";
 import type { RenderProgress } from "@/lib/progress";
 import type { BlobId } from "@/lib/source";
-import { encodeWav } from "@/lib/wav";
 import type { SessionRepository } from "@/state/repository";
 
 import type { AudioEngine } from "./audioEngine";
 import { contextClock } from "./clock";
+import type { Command, Envelope } from "./commands";
 // The offline host assembles the whole instrument on its own context (worklets, engine, facade,
 // storage) and then measures, fades and encodes what came out: one import per piece.
 // oxlint-disable-next-line import/max-dependencies
-import type { Command, Envelope } from "./commands";
 import { createAudioEngine } from "./engine";
 import type { Event } from "./events";
 import { createInstrument, type Probe } from "./facade";
+import { encodeWavOffThread } from "./wavEncode";
 
 /**
  * The render's own rate and width, fixed rather than borrowed from the device: a fingerprint taken
@@ -180,11 +180,13 @@ function renderStorage(seed: ReadonlyMap<BlobId, Uint8Array<ArrayBuffer>>): Sess
  * Hand the rendered samples back once the fingerprint and the file have been taken out of them.
  * An offline context that loaded a worklet is kept alive by the browser, not by this file, and it
  * keeps the buffer it rendered; there is no `close()` on one. Detaching each channel's
- * ArrayBuffer is what frees them: the buffer keeps its frame count and its channels go empty.
+ * ArrayBuffer is what frees them: the buffer keeps its frame count and its channels go empty. A
+ * channel the WAV worker took is detached already, and moving it again would throw.
  */
 function releaseSamples(buffer: AudioBuffer): void {
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     const samples = buffer.getChannelData(channel).buffer;
+    if (samples.byteLength === 0) continue;
     // The clone is the transfer: it takes the backing store and is unreachable once this ends.
     structuredClone(samples, { transfer: [samples] });
   }
@@ -341,11 +343,14 @@ export async function renderOffline(spec: RenderSpec): Promise<RenderResult> {
     // Before the encode: the decoded sources are copies this render has finished with, and the
     // encode is the allocation they would otherwise sit beside.
     releaseHost();
+    // Measured before the encode, which moves the samples to the WAV worker and leaves these
+    // views empty (0016).
+    const measured = fingerprint(channels, buffer.sampleRate);
     return {
       events,
       probes,
-      fingerprint: fingerprint(channels, buffer.sampleRate),
-      ...(spec.wav === true ? { wav: encodeWav(channels, buffer.sampleRate) } : {}),
+      fingerprint: measured,
+      ...(spec.wav === true ? { wav: await encodeWavOffThread(channels, buffer.sampleRate) } : {}),
     };
   } finally {
     // However it ends: an encode of an hour is the likeliest throw here, and a throw that skipped
