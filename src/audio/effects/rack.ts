@@ -80,7 +80,9 @@ export function createEffectRack(ctx: BaseAudioContext, destination: AudioNode):
    * left waiting for a hand that is not coming.
    */
   const owing = new Set<EffectInstanceId>();
-  let lastMove: string | null = null;
+  /** The (instance, param) the last move went to, null once a gesture ends. */
+  let lastId: EffectInstanceId | null = null;
+  let lastParam: EffectParamId | null = null;
 
   /** Pay for what an instance owes, or say the plugin declared what it did not bind. */
   const build = (id: EffectInstanceId): void => {
@@ -231,9 +233,9 @@ export function createEffectRack(ctx: BaseAudioContext, destination: AudioNode):
     },
     setParam: (id, param, value, when) => {
       held(id).setParam(param, value, when);
-      const move = JSON.stringify([id, param]);
-      const continues = move === lastMove;
-      lastMove = move;
+      const continues = id === lastId && param === lastParam;
+      lastId = id;
+      lastParam = param;
       if (rebuilds.get(id)?.has(param) !== true) return;
       owing.add(id);
       if (!continues) build(id);
@@ -241,7 +243,8 @@ export function createEffectRack(ctx: BaseAudioContext, destination: AudioNode):
     endGesture: () => {
       // `build` deletes the id it just paid for, which a Set iteration takes in its stride.
       for (const id of owing) build(id);
-      lastMove = null;
+      lastId = null;
+      lastParam = null;
     },
     automationTarget,
     setAutomation: (id, param, lane, base, origin, now) => {
@@ -254,7 +257,8 @@ export function createEffectRack(ctx: BaseAudioContext, destination: AudioNode):
       rebuilds.clear();
       bypassed.clear();
       owing.clear();
-      lastMove = null;
+      lastId = null;
+      lastParam = null;
       order = [];
     },
   };
