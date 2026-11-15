@@ -7,7 +7,16 @@
 // under a green gate.
 //
 // The repair is to pass the value as evaluate's second argument, which stays on the Node side and
-// may reference whatever it likes. So only the FIRST argument is scanned.
+// may reference whatever it likes. So only the closure argument is scanned: the first, except for
+// `$eval` and `$$eval`, whose first is a selector and whose second is the closure.
+//
+// Only this file's IMPORTS are tracked. A module-level `const` or a binding from `await import()`
+// that a closure reads is not caught.
+//
+// The scan runs on a masked copy of each file (comments, strings and regex literals blanked,
+// template interpolations kept), so none of them can hide or fake a call. A first argument that
+// cannot be balanced fails the run, and so does a file that mentions an entry point outside a
+// comment yet yields no closure: that is the scanner missing, not a clean file.
 //
 // A tree with no page closures passes with a count of 0, which a scan of the wrong directory would
 // also print. So the scan fails unless it finds this file.
@@ -19,7 +28,20 @@ const SELF = fileURLToPath(import.meta.url);
 const ROOT = resolve(dirname(SELF), "..");
 const SCRIPTS = join(ROOT, "scripts");
 
-/** Every JS file under scripts/, by extension or by shebang: the executables carry no extension. */
+/** Methods whose argument runs in the page, with the position of that argument. */
+const ENTRY_POINTS = {
+  evaluate: 0,
+  evaluateHandle: 0,
+  waitForFunction: 0,
+  addInitScript: 0,
+  evaluateOnNewDocument: 0,
+  $eval: 1,
+  $$eval: 1,
+};
+const ENTRY_NAMES = Object.keys(ENTRY_POINTS).map((name) => name.replace(/\$/gu, "\\$")).join("|");
+const entryCall = () => new RegExp(`\\.(${ENTRY_NAMES})\\s*\\(`, "gu");
+
+/** Every node script under scripts/, by extension or by a shebang that names node. */
 const sources = () => {
   const out = [];
   const walk = (dir) => {
@@ -31,7 +53,8 @@ const sources = () => {
       }
       if (entry.name.endsWith(".json") || entry.name.endsWith(".md")) continue;
       const text = readFileSync(path, "utf8");
-      if (entry.name.endsWith(".js") || text.startsWith("#!/usr/bin/env node")) {
+      const firstLine = text.slice(0, text.indexOf("\n") >>> 0);
+      if (/\.[mc]?js$/u.test(entry.name) || /^#!.*\bnode\b/u.test(firstLine)) {
         out.push([path, text]);
       }
     }
@@ -64,55 +87,141 @@ const importedNames = (text) => {
   return names;
 };
 
+// Where an expression may start, so a `/` there opens a regex literal rather than dividing.
+const REGEX_AFTER = /[(,=:[!&|?{};*%<>~^]$/u;
+const KEYWORD_AFTER = /\b(?:return|typeof|case|in|of|void|delete|throw|yield|await|else|do)$/u;
+
 /**
- * From the open paren of a call, the source span of its first argument. Scans balanced, stopping
- * at the top-level comma that ends the first argument, which is the boundary between what runs in
- * the page and what stays here. Strings, templates and comments are skipped so a selector holding
- * a brace or a comma cannot move it.
+ * A same-length copy of the source with comments, string contents and regex bodies blanked to
+ * spaces (newlines kept, so indices and line numbers match the original). A template's text is
+ * blanked but each `${…}` body stays as code, wrapped in parens. A regex is told from a division
+ * by what precedes the slash; one that never closes on its line is taken as a division.
  */
-const firstArgument = (text, open) => {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    const c = text[i];
-    if (c === "/" && text[i + 1] === "/") {
-      i = text.indexOf("\n", i);
-      if (i === -1) break;
-      continue;
-    }
-    if (c === "/" && text[i + 1] === "*") {
-      i = text.indexOf("*/", i + 2) + 1;
-      if (i === 0) break;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === "`") {
-      const quote = c;
+const mask = (text) => {
+  const out = text.split("");
+  const len = text.length;
+  const blank = (from, to) => {
+    for (let k = from; k < Math.min(to, len); k++) if (out[k] !== "\n") out[k] = " ";
+  };
+  const regexMayStart = (i) => {
+    const before = out.slice(Math.max(0, i - 12), i).join("").trimEnd();
+    return before === "" || REGEX_AFTER.test(before) || KEYWORD_AFTER.test(before);
+  };
+  // Code from `start` to the end, or, nested in a template, to the `}` closing its interpolation.
+  const code = (start, nested) => {
+    let depth = 0;
+    let i = start;
+    while (i < len) {
+      const c = text[i];
+      const next = text[i + 1];
+      if (c === "/" && next === "/") {
+        const end = text.indexOf("\n", i);
+        const stop = end === -1 ? len : end;
+        blank(i, stop);
+        i = stop;
+        continue;
+      }
+      if (c === "/" && next === "*") {
+        const end = text.indexOf("*/", i + 2);
+        const stop = end === -1 ? len : end + 2;
+        blank(i, stop);
+        i = stop;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        let j = i + 1;
+        while (j < len && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+        blank(i + 1, j);
+        i = j + 1;
+        continue;
+      }
+      if (c === "`") {
+        i = template(i);
+        continue;
+      }
+      if (c === "/" && regexMayStart(i)) {
+        let j = i + 1;
+        let inClass = false;
+        while (j < len && text[j] !== "\n" && (inClass || text[j] !== "/")) {
+          if (text[j] === "\\") j++;
+          else if (text[j] === "[") inClass = true;
+          else if (text[j] === "]") inClass = false;
+          j++;
+        }
+        if (text[j] === "/") {
+          blank(i + 1, j);
+          i = j + 1;
+          continue;
+        }
+      }
+      if (c === "{") depth++;
+      else if (c === "}") {
+        if (nested && depth === 0) return i;
+        depth--;
+      }
       i++;
-      while (i < text.length && text[i] !== quote) i += text[i] === "\\" ? 2 : 1;
-      continue;
     }
+    return i;
+  };
+  const template = (open) => {
+    let i = open + 1;
+    while (i < len && text[i] !== "`") {
+      if (text[i] === "\\") {
+        blank(i, i + 2);
+        i += 2;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        out[i] = " ";
+        out[i + 1] = "(";
+        const end = code(i + 2, true);
+        if (end < len) out[end] = ")";
+        i = end + 1;
+      } else {
+        blank(i, i + 1);
+        i++;
+      }
+    }
+    return i + 1;
+  };
+  code(0, false);
+  return out.join("");
+};
+
+/**
+ * From the open paren of a call, the source span of its argument at `index`. Scans balanced over
+ * masked text, so only real brackets and commas count. Null when the call never balances or has
+ * too few arguments.
+ */
+const argumentAt = (masked, open, index) => {
+  let depth = 0;
+  let argument = 0;
+  let from = open + 1;
+  for (let i = open; i < masked.length; i++) {
+    const c = masked[i];
     if (c === "(" || c === "[" || c === "{") depth++;
     else if (c === ")" || c === "]" || c === "}") {
       depth--;
-      if (depth === 0) return text.slice(open + 1, i);
-    } else if (c === "," && depth === 1) return text.slice(open + 1, i);
+      if (depth === 0) return argument === index ? masked.slice(from, i) : null;
+    } else if (c === "," && depth === 1) {
+      if (argument === index) return masked.slice(from, i);
+      argument++;
+      from = i + 1;
+    }
   }
   return null;
 };
 
-/** A span with its strings, templates and comments blanked, so neither can hide an identifier. */
-const bareText = (span) =>
-  span
-    .replace(/\/\/[^\n]*/gu, " ")
-    .replace(/\/\*[\s\S]*?\*\//gu, " ")
-    .replace(/`(?:\\.|[^`\\])*`/gu, " ")
-    .replace(/"(?:\\.|[^"\\])*"/gu, " ")
-    .replace(/'(?:\\.|[^'\\])*'/gu, " ");
-
-/** The identifiers a span spells, skipping anything after a dot: those are property names. */
+/**
+ * The identifiers a span spells, skipping property names after a dot and object-literal keys (an
+ * identifier after `{` or `,` and before `:`). A shorthand `{ peaks }` is a read and is kept.
+ */
 const identifiersIn = (bare) => {
   const found = new Set();
-  for (const match of bare.matchAll(/(\.)?\b([A-Za-z_$][\w$]*)\b/gu)) {
-    if (!match[1]) found.add(match[2]);
+  for (const match of bare.matchAll(/(\.\s*)?\b([A-Za-z_$][\w$]*)\b/gu)) {
+    if (match[1]) continue;
+    const before = bare.slice(0, match.index).trimEnd().slice(-1);
+    const after = bare.slice(match.index + match[0].length).trimStart()[0];
+    if ((before === "{" || before === ",") && after === ":") continue;
+    found.add(match[2]);
   }
   return found;
 };
@@ -159,16 +268,7 @@ const boundIn = (bare) => {
   return bound;
 };
 
-/**
- * Whether a match is not a call at all: an escaped dot is a pattern like this script's own, and a
- * comment is judged by its line, after a `//` or on a line that opens with `/*` or `*`. Counting
- * either would make the count below claim closures that do not exist.
- */
-const notACall = (text, index) => {
-  if (text[index - 1] === "\\") return true;
-  const line = text.slice(text.lastIndexOf("\n", index) + 1, index);
-  return line.includes("//") || /^\s*(?:\/\*|\*)/u.test(line);
-};
+const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 
 const files = sources();
 if (!files.some(([path]) => path === SELF)) {
@@ -177,23 +277,44 @@ if (!files.some(([path]) => path === SELF)) {
 }
 
 const bad = [];
+const broken = [];
+const missed = [];
 let closures = 0;
 for (const [path, text] of files) {
+  const rel = path.slice(ROOT.length + 1);
   const imported = importedNames(text);
-  for (const match of text.matchAll(/\.evaluate(?:Handle)?\s*\(/gu)) {
-    if (notACall(text, match.index)) continue;
+  const masked = mask(text);
+  let found = 0;
+  for (const match of masked.matchAll(entryCall())) {
     const open = match.index + match[0].length - 1;
-    const span = firstArgument(text, open);
-    if (span === null) continue;
+    const line = lineOf(text, open);
+    const bare = argumentAt(masked, open, ENTRY_POINTS[match[1]]);
+    if (bare === null) {
+      broken.push(`${rel}:${line}  .${match[1]}( has no closure argument that balances`);
+      continue;
+    }
     closures++;
-    const bare = bareText(span);
+    found++;
     const bound = boundIn(bare);
     for (const name of identifiersIn(bare)) {
-      if (!imported.has(name) || bound.has(name)) continue;
-      const line = text.slice(0, open).split("\n").length;
-      bad.push(`${path.slice(ROOT.length + 1)}:${line}  ${name}`);
+      if (imported.has(name) && !bound.has(name)) bad.push(`${rel}:${line}  ${name}`);
     }
   }
+  // Cross-check on the raw text with whole comment lines dropped: a call there that the masked
+  // scan never saw means the masker swallowed it.
+  const crude = text
+    .split("\n")
+    .filter((l) => !/^\s*(?:\/\/|\/\*|\*)/u.test(l))
+    .join("\n");
+  if (found === 0 && new RegExp(`(?<!\\\\)\\.(${ENTRY_NAMES})\\s*\\(`, "u").test(crude)) {
+    missed.push(`${rel}  names a page entry point but no closure was scanned`);
+  }
+}
+
+if (broken.length > 0 || missed.length > 0) {
+  console.error("closures: the scanner could not read these, which is a miss, not a pass.\n");
+  for (const line of [...broken, ...missed]) console.error(`  ${line}`);
+  process.exit(1);
 }
 
 if (bad.length > 0) {
