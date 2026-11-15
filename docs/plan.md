@@ -164,7 +164,7 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
 
 ## Phase 6 — close out
 
-- [ ] **6a** — README gains "Extending": add an effect, add a command, add a source parameter,
+- [x] **6a** (`c1fd1f3`) — README gains "Extending": add an effect, add a command, add a source parameter,
       each pointing at its record. `./scripts/map` reads clean, `knip.jsonc` lists only what is still
       unimported, and `/code-review` and `/simplify` run over the whole port, with fixes in their own
       commits.
@@ -276,3 +276,22 @@ Deferred, not planned: `scripts/measure`, which returns when a clone has a UI bu
   - Nits: a "(mulch 0099)" citation in `exportAudio.js`; page.js restates 48000; `scripts/
     resolveSrc.js` flips to 755 under setup's `chmod +x scripts/*` and dirties the tree; lint
     warnings in `scripts/` (87, ungated) mostly come from `closures.d/scan.js` and `trend.js`.
+- **6a merged** (`c1fd1f3`, 0.1.32). The review passed first time, with every fix reverted
+  against its test. Each phase 5 finding is fixed; 0017 names exportRelease's byte bound as its
+  one exception, and an ended `source.stopped` now carries the reporter's `at`. By hand: in
+  `./scripts/dev`, `base.ingest("/some/path.wav")` rejects with "ingest takes a File, not a
+  string"; `./scripts/setup` in a clean clone leaves `git status` clean. Left for the owner, not
+  acted on:
+  - An offline render records undo history nothing reads (a `history: false` option?).
+  - main.tsx pumps the queue at 100 Hz while nothing is pending.
+  - An undo rebuilds every voice rather than the changed ones.
+  - `components.json` aliases hooks to `@/ui/hooks`, which `src/ui/components` may not import.
+  - `.githooks/pre-commit` refuses `--amend` on main and does not check the version rose.
+  - vite.config's icon-weight guard misses props after an `=>`; arch's colour regex scans CSS
+    comments and `#anchor`; the links step word-splits targets; commit-msg rejects a
+    one-character summary.
+  - `.claude/settings.json` lacks the formatter's write command, and its deny list skips
+    `.env.test`.
+  - The renderReports wrapper writes the EventTarget natives back onto `MessagePort.prototype`
+    rather than deleting them, and drops a held plan's transfer list. `renderOffline` still
+    leaves its host unreleased if `applyFades` or `instrument.ready` throws (unreachable today).
