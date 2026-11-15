@@ -47,14 +47,14 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
 
 ## Phase 2 — the audio graph
 
-- [ ] **2a** — `audio/ramp`, `audio/transport` (no MAX_PLAYER_STEPS), `audio/effects/contract`
+- [x] **2a** (`1956c5a`) — `audio/ramp`, `audio/transport` (no MAX_PLAYER_STEPS), `audio/effects/contract`
       (ParamSpec without `beat`/`seeded`; EffectInstance input/output/setParam/endGesture/
       automationTarget/meter/dispose; Effect id/label/params/build/settle; no width or icon),
       `effects/rackFake`, `effects/trim` (one GainNode, `trim.gain` 0–2, default 1, a linear lane,
       label "Trim"), `effects/registry` (`EFFECTS = [trimEffect]`, the derived id unions,
       `validateEffects` minus drift/look/presence). **Record 0002**: an effect is a registry entry
       (mulch 0011, 0016, 0049, 0239).
-- [ ] **2b** — `audio/params` (`SOURCE_PARAMS`: `source.gain` 0–1.5 default 1 with a lane;
+- [x] **2b** (`06b362f`) — `audio/params` (`SOURCE_PARAMS`: `source.gain` 0–1.5 default 1 with a lane;
       `PARAMS` composition, unique ids and lane labels, `paramKey`, `paramReachable`,
       `effectParamDefaults` without seeding) and `effects/rack` (add takes the plugin object,
       rewire-or-restore, bypass drops edges only, permutation-checked reorder, rebuild owed to the
@@ -62,7 +62,7 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
       defined in the test. **Record 0003**: one declaration per parameter, one value per
       (instance, parameter), racks hold instances (mulch 0023, 0030, 0065, 0090, 0102, 0104, 0203's
       lesson: type-only imports).
-- [ ] **2c** — `audio/chain` (`buildSourceChain`: rack → gain → mute → destination, analyser
+- [x] **2c** (`193e155`) — `audio/chain` (`buildSourceChain`: rack → gain → mute → destination, analyser
       above the mute; effects are pre-fader), one shared lane clock (from mulch `deckLanes` and
       `masterEffects`, which duplicate it), `masterEffects`, `context` (`createLiveContext`,
       `createMasterBus`: master rack → sum → limiter → tanh clip; meter before the limiter;
@@ -71,7 +71,7 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
       offline (mulch 0011, 0320, 0321, 0386). **Record 0005**: automation lanes run on one shared
       clock, freeze at a halt and are armed by the offline pump (mulch 0022, 0024, 0035, 0040,
       0071, 0079).
-- [ ] **2d** — `worklet` + `worklet.test`, one worklet: the started/ended reporter (mulch
+- [x] **2d** (`40a4b54`) — `worklet` + `worklet.test`, one worklet: the started/ended reporter (mulch
       `loop-reporter.js` without cycle counting), `sourceReporter`, `sourceReport` (StopReason
       ended/command/paused), `sourceVoice` contract, `sourcePeek` (refilled, never cleared), a fresh
       `source.ts` (~200 lines; borrow mulch `deck.ts`'s LOOKAHEAD start, halt(reason) and lane
@@ -187,3 +187,26 @@ Deferred, not planned: `scripts/measure`, which returns when a clone has a UI bu
   silent misses `scripts/closures` still has before the first real closure lands: a spread
   (`[...GEN]`) read as a member access, a parameter default (`(a = GEN) =>`) counted as a binding,
   and bindings not scoped to their function.
+- 2026-11-15: owner settled lane bounds for 3b and 3f, choosing "Beside the lane": SessionEffect
+  and each source carry `laneBounds: {[param]: {min, max}}` next to `automation`, as mulch does.
+  Phases 2 to 6 run one builder per phase, building its steps in order on one branch; the
+  orchestrator merges each step separately.
+- 2026-11-15: owner on 2c's lane clock: "keep what is built and continue". Each source's lanes
+  freeze at that source's halt and the master's ride the context clock; "one shared clock" means
+  one lane-clock implementation, not one session-wide clock. 0005's title says so.
+- 2026-11-15: phase 2 merged. The first review failed 2c on `createLiveContext`, missing with no
+  stated reason; 0004 now says it lands in `context.ts` with its first reader in 3d, and a second
+  review passed. Builder calls: `transport.ts` arrived in 2c and 2d, not 2a, for want of a reader;
+  the trim parameter is labelled "Trim" so its lane label differs from `source.gain`'s; the voice,
+  not the engine, decides a restart is not a stop (0006). For later briefs:
+  - Each of these returns with its first reader, keeping knip clean: `createLiveContext` (3d),
+    `RENDER_QUANTUM` (5b), `clearMasterPeek`/`clearSourcePeek` (3c/3d), `assertEffectInstanceId`
+    (3b/3c), `effectSettleSecs` (5d).
+  - 3d adds `src/app/engine.ts` to GRAPH_CALLERS for `createMasterBus` and `createSourceVoice`,
+    awaits `loadWorklets(ctx)` before building a voice, and writes `playing` from the reporter's
+    `started`/`stopped` alone. Check by hand at 3d: a dev and a preview build both register
+    "source-reporter" (nothing has run in a browser yet).
+  - 3e: master instances go through `bus.effects`; check `paramReachable` before writing.
+  - 3f: apply `playedLane` with the bounds before handing a lane to `scheduleAutomation`.
+  - 4a: `chain.heldEffects()` and `masterEffects.held()` exist. 5b's pump calls
+    `voice.armAutomation()` and `bus.effects.armAutomation()` every `AUTOMATION_REARM_SECS`.
