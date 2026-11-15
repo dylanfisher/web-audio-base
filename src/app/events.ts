@@ -92,6 +92,13 @@ export type EventBody =
   // A checkpoint restored. What it changed is the session itself, which probe() reads.
   | { t: "history.undone" }
   | { t: "history.redone" }
+  // The session reached storage, by hand or by the autosave a burst of durable edits starts.
+  | { t: "session.saved"; reason: "manual" | "autosave" }
+  // The stored session was hydrated through the restoration order at boot.
+  | { t: "session.restored" }
+  // The stored data was not this build's shape, so it was dropped and the instrument began fresh
+  // (0009). `detail` is what the validator refused.
+  | { t: "session.discarded"; detail: string }
   // A scheduling deadline missed. Never swallowed, always on the log.
   | { t: "xrun"; detail: string }
   | { t: "error"; detail: string };

@@ -12,6 +12,8 @@ import { clearMasterPeek, emptyMasterPeek, type MasterPeek } from "@/audio/conte
 import { clearSourcePeek, emptySourcePeek, type SourcePeek } from "@/audio/sourcePeek";
 import { LOOKAHEAD_SECS } from "@/audio/transport";
 import { fromIds } from "@/lib/records";
+import type { BlobId } from "@/lib/source";
+import type { SessionRepository } from "@/state/repository";
 import { sessionSnapshot, type Session } from "@/state/session";
 import {
   createSessionStore,
@@ -25,14 +27,15 @@ import {
 
 import type { Emit, Engine } from "./audioEngine";
 import { EventBus } from "./bus";
-import type { Clock } from "./clock";
-import type { Command, Envelope, GroupedEditCommand } from "./commands";
 // The composition root names each piece it joins once: the count is how many pieces there are.
 // oxlint-disable-next-line import/max-dependencies
+import type { Clock } from "./clock";
+import type { Command, Envelope, GroupedEditCommand } from "./commands";
 import type { Event, EventBody } from "./events";
 import { execute } from "./execute";
 import { gestureOf, groupGesture, SessionHistory, type HistoryState } from "./history";
 import { CommandQueue } from "./queue";
+import { createPersistence } from "./persistence";
 import { restoredSessionState } from "./restore";
 import { playingPositions } from "./restorePositions";
 import type { Runtime } from "./runtime";
@@ -47,9 +50,6 @@ export { HEAP_READ_INTERVAL_MS };
  * envelope's own `at` is stated on.
  */
 type Probe = { at: number } & SessionState;
-
-/** A graph with no storage behind it can read no blob at all. */
-const readStored = (): Promise<ArrayBuffer | null> => Promise.resolve(null);
 
 /** The live state a checkpoint becomes with no graph: nothing is loaded, so nothing lasts. */
 const silentState = (target: Session): SessionState =>
@@ -68,6 +68,16 @@ const XRUN_LATE_SECS = LOOKAHEAD_SECS;
 export type Instrument = {
   /** The only way to change anything. A bare command is an envelope meaning now. */
   send(input: Command | Envelope): void;
+  /**
+   * Store a file's bytes exactly as imported and answer the blob id a `source.load` names them
+   * by. Nothing in the session changes until that load (0011).
+   */
+  ingest(file: File): Promise<BlobId>;
+  /**
+   * Settles once the stored session has been hydrated. A command sent before then waits for it,
+   * so it lands on the restored session rather than under it.
+   */
+  ready: Promise<void>;
   /** The full state as JSON: what a caller asserts on for state, as the log is for behavior. */
   probe(): Probe;
   /**
@@ -111,12 +121,14 @@ export type InstrumentOptions = {
    * room, so it is not the audio clock. `performance.now` unless a test holds it still.
    */
   wall?: () => number;
+  /** Where the session and its blobs are kept. Without one nothing is stored or hydrated. */
+  repository?: SessionRepository | null;
 };
 
 /**
  * `makeEngine` is a factory rather than an engine because the engine emits: it needs the bus this
  * function is about to build. Omit it and the instrument runs with no audio at all, which is what
- * the pure tests use.
+ * the pure tests use. Without `options.repository`, nothing is stored, hydrated or read back.
  */
 // The composition root: this closure owns the store, bus, queue and scratch every member reads,
 // and each member is a few lines of delegation into them. Split, that shared state would be
@@ -161,6 +173,20 @@ export function createInstrument(
   };
   /** The one peek object a restore reads every carried playhead through. */
   const restoreScratch = emptySourcePeek();
+  const persistence = createPersistence({
+    store,
+    bus,
+    history,
+    repository: options.repository ?? null,
+    onTail,
+    execute: (cmd) => execute(cmd, runtime),
+  });
+  const { readStored } = persistence;
+  /** A later intent: every load in flight and every restore preparing now lands nowhere. */
+  const overtake = (): number => {
+    persistence.cancelLoads();
+    return ++intent;
+  };
 
   /**
    * Put `target` into the graph and the store, or with no graph into the store alone. Every
@@ -198,7 +224,7 @@ export function createInstrument(
    * lands nowhere, and the log says so under `what`.
    */
   const restoreCheckpoint = (target: Session, what: Command["t"]): Promise<boolean> => {
-    const token = ++intent;
+    const token = overtake();
     const current = (): boolean => {
       if (token === intent) return true;
       bus.emit({ t: "error", detail: `${what}: overtaken by a later edit, so it lands nowhere` });
@@ -225,7 +251,7 @@ export function createInstrument(
    * undo is, so a source that was playing keeps playing. It overtakes anything in flight.
    */
   const rollBack = (before: Session, failure: unknown): Promise<void> => {
-    intent++;
+    overtake();
     return onTail(async () => {
       try {
         await land(before, () => true);
@@ -250,6 +276,8 @@ export function createInstrument(
     const before = take();
     // A newer intent for any restore in flight; loads and the rest are left alone.
     intent++;
+    // One save for the whole group, asked for once it has taken or been rolled back.
+    persistence.holdAutosave(true);
     const held: { body: EventBody; at: number }[] = [];
     const groupRuntime: Runtime = {
       ...runtime,
@@ -267,9 +295,12 @@ export function createInstrument(
         await execute(command, groupRuntime);
       }
     } catch (error) {
-      await rollBack(before, error);
+      await rollBack(before, error).finally(() => {
+        persistence.holdAutosave(false);
+      });
       throw error;
     }
+    persistence.holdAutosave(false);
     // A group about one value opens the gesture the rest of that drag's plain sets then join.
     history.record(take, groupGesture(commands));
     for (const { body, at } of held) bus.emit(body, at);
@@ -279,6 +310,7 @@ export function createInstrument(
     store,
     bus,
     engine,
+    ...persistence.runtime,
     rewind: () => {
       runFrom = clock.now();
     },
@@ -288,21 +320,24 @@ export function createInstrument(
     historyEndGesture: history.endGesture,
   };
 
-  /** A group still running: every command after it waits, so a group's order is the log's. */
-  let groupTail: Promise<void> | null = null;
+  /**
+   * Hydration or a group still running: every command after it waits, so it lands on what they
+   * leave rather than under it, and a group's order is the log's.
+   */
+  let gate: Promise<void> | null = null;
+  const closeBehind = (work: Promise<void>): Promise<void> => {
+    const settled = work.finally(() => {
+      if (gate === settled) gate = null;
+    });
+    gate = settled;
+    return settled;
+  };
   const run = (cmd: Command): void | Promise<void> => {
-    if (groupTail !== null) {
+    if (gate !== null) {
       const after = (): void | Promise<void> => run(cmd);
-      return groupTail.then(after, after);
+      return gate.then(after, after);
     }
-    if (cmd.t === "history.group") {
-      const operation = Promise.resolve(execute(cmd, runtime));
-      const settled = operation.finally(() => {
-        if (groupTail === settled) groupTail = null;
-      });
-      groupTail = settled;
-      return settled;
-    }
+    if (cmd.t === "history.group") return closeBehind(Promise.resolve(execute(cmd, runtime)));
     if (!isDurableEdit(cmd)) return execute(cmd, runtime);
     intent++;
     const gesture = gestureOf(cmd);
@@ -364,7 +399,14 @@ export function createInstrument(
     }
   });
 
+  // Without storage there is nothing to wait on, so nothing is gated and every send stays
+  // synchronous.
+  const hydration = persistence.hydration();
+  const ready = hydration === null ? Promise.resolve() : closeBehind(hydration);
+
   return {
+    ready,
+    ingest: persistence.ingest,
     send: (input) => {
       const raw: unknown = input;
       if (typeof raw !== "object" || raw === null) {
@@ -392,6 +434,7 @@ export function createInstrument(
       statsScratch.events = bus.emitted();
       statsScratch.dropped = bus.dropped();
       statsScratch.queued = queue.depth();
+      statsScratch.decoding = persistence.decoding();
       statsScratch.context = engine?.contextState() ?? "none";
       statsScratch.audioLoad = engine?.renderLoad() ?? null;
       const wall = performance.now();

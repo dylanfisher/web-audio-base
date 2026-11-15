@@ -69,6 +69,8 @@ function createSource(cmd: Extract<Command, { t: "source.add" }>, rt: Runtime): 
 /** A source leaving, the last one included: a session may hold none (0008). */
 function dropSource(cmd: Extract<Command, { t: "source.remove" }>, rt: Runtime): void {
   const before = rt.store.getState().activeSource;
+  // A decode still in flight for it lands nowhere.
+  rt.beginLoad(cmd.source);
   // The voice goes first, so a source that was sounding reports its stop while it is still held.
   rt.engine?.removeSource(cmd.source);
   removeSource(rt.store, cmd.source);
@@ -78,20 +80,48 @@ function dropSource(cmd: Extract<Command, { t: "source.remove" }>, rt: Runtime):
 }
 
 /**
- * What the source plays. A generated tone is rendered on the spot; a blob needs storage to read
- * it from, which this build does not have yet, so it is refused on the log. The load halts the
- * source, and the session records what the graph made, not what was asked for.
+ * What the source plays. A generated tone is rendered on the spot. A blob is read from storage
+ * only if the graph's decode cache misses, and lands once decoded, unless a later load, a remove
+ * or a restore began meanwhile (0011). The load halts the source, and the session records what
+ * the graph made, not what was asked for.
  */
-function load(cmd: Extract<Command, { t: "source.load" }>, rt: Runtime): void {
+function load(cmd: Extract<Command, { t: "source.load" }>, rt: Runtime): void | Promise<void> {
+  const token = rt.beginLoad(cmd.source);
   const engine = audio(rt, cmd.t);
   if (engine === null) return;
-  if (isBlobSource(cmd.ref)) {
+  const ref = cmd.ref;
+  if (!isBlobSource(ref)) {
+    const duration = engine.load(cmd.source, ref);
+    patchSource(rt.store, cmd.source, { source: ref, duration });
+    rt.bus.emit({ t: "source.loaded", source: cmd.source, duration });
+    return;
+  }
+  const repository = rt.repository;
+  if (repository === null) {
     rt.bus.emit({ t: "error", detail: "no persistence: source.load cannot retrieve a blob" });
     return;
   }
-  const duration = engine.load(cmd.source, cmd.ref);
-  patchSource(rt.store, cmd.source, { source: cmd.ref, duration });
-  rt.bus.emit({ t: "source.loaded", source: cmd.source, duration });
+  const read = async (): Promise<ArrayBuffer> => {
+    const blob = await repository.blob(ref.blobId);
+    if (blob === null) throw new Error(`missing blob: ${ref.blobId}`);
+    return blob.arrayBuffer();
+  };
+  const current = (): boolean => rt.isCurrentLoad(cmd.source, token);
+  return rt.loading(
+    (async () => {
+      let duration: number | null;
+      try {
+        duration = await engine.loadBlob(cmd.source, ref.blobId, read, current);
+      } catch (error) {
+        // A failure nobody is waiting for any more is not one to report.
+        if (!current()) return;
+        throw error;
+      }
+      if (duration === null) return;
+      patchSource(rt.store, cmd.source, { source: { blobId: ref.blobId }, duration });
+      rt.bus.emit({ t: "source.loaded", source: cmd.source, duration });
+    })(),
+  );
 }
 
 function play(cmd: Extract<Command, { t: "source.play" }>, rt: Runtime): void {
@@ -234,8 +264,7 @@ export function execute(cmd: Command, rt: Runtime): void | Promise<void> {
       rt.bus.emit({ t: "source.renamed", source: cmd.source, name: cmd.name });
       return;
     case "source.load":
-      load(cmd, rt);
-      return;
+      return load(cmd, rt);
     case "source.play":
       play(cmd, rt);
       return;
@@ -282,6 +311,9 @@ export function execute(cmd: Command, rt: Runtime): void | Promise<void> {
     // Optional like every other graph effect: with no host, nothing is ringing.
     case "session.silence":
       rt.engine?.silence();
+      return;
+    case "session.save":
+      rt.save("manual");
       return;
     case "session.rewind":
       rt.rewind();

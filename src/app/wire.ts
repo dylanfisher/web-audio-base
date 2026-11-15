@@ -56,6 +56,7 @@ const COMMAND_HISTORY = {
   "history.group": "none",
   "history.undo": "none",
   "history.redo": "none",
+  "session.save": "none",
 } as const satisfies { [T in Command["t"]]: HistoryClass<T> };
 
 /** The class of an untyped wire `t`, or `none` for a string that names no command at all. */
