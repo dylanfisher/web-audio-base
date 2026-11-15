@@ -81,12 +81,12 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
 
 ## Phase 3 — the headless app
 
-- [ ] **3a** _parallel with 2c–2d_ — `app/clock`, `app/bus` (seq/at/wall stamps, 4096 ring),
+- [x] **3a** (`32ec292`) _parallel with 2c–2d_ — `app/clock`, `app/bus` (seq/at/wall stamps, 4096 ring),
       `app/events` and `app/commands` skeletons (`error`, `xrun`; the `{at?, cmd}` envelope),
       `app/queue`, `app/wire` (`COMMAND_HISTORY` exhaustive over the union, `satisfies`), `stats`.
       Tests: clock, bus, queue. **Record 0007**: every action is a JSON command, `app` is the only
       writer, the bus ring is the log, reads are probe/peek (mulch 0009, 0014, 0060, 0063, 0070).
-- [ ] **3b** — `state/session` (the proposed base Session: activeSource, sourceList
+- [x] **3b** (`8bab40e`) — `state/session` (the proposed base Session: activeSource, sourceList
       `{id, name}`, sources `{params, effects, source}`, master `{effects}`; SessionEffect
       `{id, effect, bypassed, params, automation}`; `exactKeys` strictness; `sessionBlobIds`;
       `validateSession`) and `state/store` (zustand/vanilla; source helpers; `patchSource`,
@@ -95,19 +95,19 @@ worktrees, a fresh reviewer per build, the orchestrator merges with the bump and
       caller-supplied, and the session's list is the only registry (mulch 0019, 0029; replaces
       0082). **Record 0009**: the stored session is this build's shape or it is discarded (mulch
       0017, 0026, 0043).
-- [ ] **3c** — `app/execute` (one exhaustive switch; the source door check), `refusals`,
+- [x] **3c** (`0756b17`) — `app/execute` (one exhaustive switch; the source door check), `refusals`,
       `runtime` (no render host, no verifyRestorable), `facade` (send/probe/stats/on/ring/pump) with
       the engine null. Commands: `source.add/remove/reorder/activate/mute/rename`. Tests: sources
       (from mulch `decks.test`), facade. No record; 0007 governs.
-- [ ] **3d** — `app/audioEngine` (the Engine contract without loop/player/sync/ground/growth
+- [x] **3d** (`f692421`) — `app/audioEngine` (the Engine contract without loop/player/sync/ground/growth
       methods), `engineDouble`, `engine` (about half of mulch's), `boot`, and `main.tsx` building
       the instrument and attaching `window.base` behind `window.__BASE_DRIVE__` or DEV. Commands:
       `source.load` (blob or tone), `play`, `play.toggle`, `pause`, `stop`, `seek`;
       `session.rewind`. Tests: engine (trimmed), boot. 0006 governs.
-- [ ] **3e** — racks through commands: `param.set` via `targetOf`, `effect.add/remove/reorder/
+- [x] **3e** (`046f8d4`) — racks through commands: `param.set` via `targetOf`, `effect.add/remove/reorder/
   bypass` on any source and the master, `rackRebuild`, `session.silence`, `rackProbe`. Tests:
       effects, effectMaster, rackRebuild. 0003 and 0004 govern.
-- [ ] **3f** — automation commands (`automation.set/span/bounds`, mulch `automationEdit` without
+- [x] **3f** (`bae9355`) — automation commands (`automation.set/span/bounds`, mulch `automationEdit` without
       `drawn`). Tests: automation (trimmed). 0005 governs.
 
 ## Phase 4 — history and persistence
@@ -210,3 +210,22 @@ Deferred, not planned: `scripts/measure`, which returns when a clone has a UI bu
   - 3f: apply `playedLane` with the bounds before handing a lane to `scheduleAutomation`.
   - 4a: `chain.heldEffects()` and `masterEffects.held()` exist. 5b's pump calls
     `voice.armAutomation()` and `bus.effects.armAutomation()` every `AUTOMATION_REARM_SECS`.
+- 2026-11-15: owner on mute: "Saved, undoable". A source's `muted` is durable (0009).
+- 2026-11-15: phase 3 merged. The first review failed 3d: a pause inside a play's start lookahead
+  left `paused` stale; `SourceVoice.pause` now returns what it held, and a second review passed.
+  Builder calls: `source.load`'s payload is `ref` (`{t:"source.load", source, ref:{gen}}`), since
+  `source` is the id; a fresh session holds no source; a blob load is refused on the log until
+  4c (0007); `refusals`, `Stats` moved to their first readers. Check by hand: in `./scripts/dev`
+  and in `pnpm build && pnpm preview`, `window.base` exists, and after `source.add`,
+  `source.load` with `ref:{gen:"sine"}`, a click and `source.play`, a tone sounds and
+  `base.probe().sources.a.playing` is true. For later briefs:
+  - 4a: restore STAGES include mute, and lanes then their bounds (`automation.set`, then
+    `automation.bounds`); export `rackRebuild`'s `armInstanceLanes`; port `prepareRestore`,
+    `restoreMaster`, `sameRack`, and export `effectSnapshot`.
+  - 4b: split wire's `durable` class into `group` and `alone`; `gesture.end` also ends the
+    history gesture.
+  - 4c: wire the blob reader into `source.load` (`engine.loadBlob` exists), load epochs and
+    pending-load tracking for `stats().decoding`, the database beside the worklets in boot.
+  - 4d and 5b need `SessionSnapshot` (session plus blobs). 5b adds
+    `AudioEngine = Engine & {syncReports, armAutomation}` and awaits `loadWorklets` offline.
+  - Review nits left open: 0009 doesn't say whether `laneBounds` must sit on a parameter's step.
