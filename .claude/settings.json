@@ -11,6 +11,8 @@
       "Bash(./scripts/drive:*)",
       "Bash(./scripts/smoke:*)",
       "Bash(./scripts/profile:*)",
+      "Bash(pnpm format:write)",
+      "Bash(pnpm exec oxfmt:*)",
       "Bash(pnpm version:*)"
     ],
     "deny": [
@@ -21,6 +23,7 @@
       "Read(.env.development)",
       "Read(.env.staging)",
       "Read(.env.production)",
+      "Read(.env.test)",
       "Read(**/*.pem)",
       "Read(**/*.key)",
       "Edit(.env)",
