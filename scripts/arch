@@ -86,7 +86,11 @@ const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
  * arbitrary value (AGENTS.md). A reviewed exception is a decision record plus an entry in
  * COLOUR_WAIVED.
  */
-const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lch|lab)\(/u;
+// A hex colour stands alone: one preceded by a letter, a digit, a path or another `#`, or running
+// on into a word or a `-`, is a URL fragment or an id (`map.md#abc`, `#add-source`), not a colour.
+// An `_` before one is allowed, because Tailwind writes a space inside an arbitrary value as one.
+const COLOUR =
+  /(?<![0-9A-Za-z/.#-])#[0-9a-fA-F]{3,8}(?![\w-])|\b(?:rgba?|hsla?|oklch|oklab|lch|lab)\(/u;
 /** The one place under `src/` a colour is written, and the files reviewed out of the rule. */
 const COLOUR_HOME = "src/ui/tokens.css";
 const COLOUR_WAIVED = [];
@@ -97,6 +101,8 @@ const COLOUR_WAIVED = [];
  * tokens is a derivation from them and carries no literal of its own.
  */
 const COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu;
+/** A stylesheet's comments, cut out the same way: CSS has no `//` comment, and a URL has one. */
+const CSS_COMMENT = /\/\*[\s\S]*?\*\//gu;
 const STRING = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/gu;
 
 const violations = [];
@@ -142,7 +148,7 @@ for (const file of walk(SRC)) {
     colourSites.add(rel);
   } else {
     const written = rel.endsWith(".css")
-      ? [source]
+      ? [source.replaceAll(CSS_COMMENT, " ")]
       : [...source.replaceAll(COMMENT, " ").matchAll(STRING)].map(([text]) => text);
     for (const text of written) {
       const found = COLOUR.exec(text);
