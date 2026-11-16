@@ -12,7 +12,8 @@ esac
 
 types='feat|fix|refactor|perf|test|docs|build|chore'
 scopes='lib|audio|workers|state|app|ui'
-pattern="^($types)(\(($scopes)\))?!?: [a-z0-9\`].*[^.]$"
+# The summary's first character also ends it when it is the only one, so the rest is optional.
+pattern="^($types)(\(($scopes)\))?!?: [a-z0-9\`](.*[^.])?$"
 
 fail() {
   printf '\033[31m✗ commit title: %s\033[0m\n  %s\n  See docs/writing.md#commits.\n' "$1" "$title" >&2
