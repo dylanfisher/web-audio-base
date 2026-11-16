@@ -17,6 +17,9 @@ fnm use          # Node from .nvmrc
 ./scripts/check  # the gate
 ```
 
+[docs/new-project.md](docs/new-project.md) covers the rest: keeping this repo as `upstream` to
+merge fixes later, renaming, the version, and which docs to replace.
+
 | Task                      | Command                        |
 | ------------------------- | ------------------------------ |
 | Run locally               | `./scripts/dev`                |
@@ -80,6 +83,7 @@ record first: it says what the change must keep true.
 | Path                  | Purpose                                                                 |
 | --------------------- | ----------------------------------------------------------------------- |
 | `AGENTS.md`           | The rules every agent (and person) works by, kept under 700 words.      |
+| `docs/new-project.md` | Starting a project from this base, and merging its fixes later.         |
 | `docs/map.md`         | Where things live, the tiers and their import rules, how to find one.   |
 | `docs/decisions/`     | Why things are the way they are. Start with 0001.                       |
 | `docs/writing.md`     | Comment voice, commit format, versioning.                               |
