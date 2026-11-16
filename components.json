@@ -15,6 +15,6 @@
     "ui": "@/ui/components",
     "utils": "@/lib/cn",
     "lib": "@/lib",
-    "hooks": "@/ui/hooks"
+    "hooks": "@/ui/components/hooks"
   }
 }

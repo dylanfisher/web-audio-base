@@ -85,6 +85,8 @@ through `app`. `src/main.tsx` is the entry point and belongs to no tier.
 
 `src/ui/components` is generated: `pnpm dlx shadcn@latest add <name>`, then `pnpm format:write`.
 The style, which decides both the look and the underlying library, is `components.json`.
+A hook that `shadcn add` brings with a component lands in `src/ui/components/hooks`, inside the
+tier, because the components that import it may import only lib. A clone's own hooks go in `src/ui`.
 
 Enforced by [`scripts/arch`](../scripts/arch), which **parses the table above**: the rows are the
 rule. Edit a row and the enforced rule moves with it.
