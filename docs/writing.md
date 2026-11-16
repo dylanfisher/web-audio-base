@@ -78,7 +78,8 @@ Refs 0004
 [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. The version lives in
 `package.json`, and changes only through `pnpm version <major|minor|patch> --no-git-tag-version --no-git-checks`,
 which AGENTS.md's Commands table names. `.githooks/pre-commit` refuses a commit on `main` that
-leaves it unchanged.
+does not raise it, compared as numbers field by field. An amend is compared with the parent of the
+commit it replaces, so amending a commit that already bumped passes ([0018](decisions/0018-the-version-hook-wants-a-rise-and-reads-an-amend.md)).
 
 **Every commit bumps the version, in the same commit.** The commit type decides by how much:
 
