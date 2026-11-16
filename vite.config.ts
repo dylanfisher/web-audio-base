@@ -53,7 +53,12 @@ const oneIconWeight = (): Plugin => ({
   enforce: "pre",
   transform(code, id) {
     if (id.includes("/src/") && code.includes("@phosphor-icons/react")) {
-      const other = /<\w*Icon\b[^>]*\bweight=(?!"regular")|IconContext/u.exec(code);
+      // An attribute's `{…}` and `"…"` are stepped over whole, two braces deep, so the `>` of an
+      // arrow or a comparison inside one does not end the tag before `weight` is reached.
+      const other =
+        /<\w*Icon\b(?:[^>{}"]|"[^"]*"|\{(?:[^{}]|\{[^{}]*\})*\})*?\bweight=(?!"regular")|IconContext/u.exec(
+          code,
+        );
       if (other !== null) {
         throw new Error(`${id} asks an icon for a weight the build does not keep: ${other[0]}`);
       }
