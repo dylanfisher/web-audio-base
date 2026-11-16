@@ -10,6 +10,7 @@ import { hostContext } from "@/audio/sourceDouble";
 import { AUTOMATION_REARM_SECS, RENDER_QUANTUM } from "@/audio/transport";
 
 import type { Command } from "./commands";
+import { SessionHistory } from "./history";
 import { RENDER_SAMPLE_RATE, renderOffline, renderProgress, renderStops } from "./render";
 
 /** One quantum, in seconds: the finest a render can be stopped at. */
@@ -104,19 +105,24 @@ describe("what the pump reports while it renders", () => {
 
 /**
  * The fake host as the offline context a render constructs, counting the reporters told to stop
- * (a removed source's) and the suspensions asked of it. Its render never starts: the cases here
- * throw before it would.
+ * (a removed source's) and the suspensions asked of it. Its render never starts unless it is given
+ * a frame count, when it answers that many frames of silence at once.
  */
-function offlineHost() {
+function offlineHost(renderedFrames?: number) {
   const host = hostContext();
   let disposed = 0;
   class CountedReporter extends host.Reporter {
     constructor() {
       super();
       const post = this.port.postMessage;
+      const built = host.reporters.at(-1);
       this.port.postMessage = (message) => {
         if (message !== null && "t" in message && message.t === "dispose") disposed += 1;
         post(message);
+        // Answered as a processor that has caught up would, once the post returns.
+        if (message !== null && "t" in message && message.t === "sync") {
+          queueMicrotask(() => built?.answerSyncs());
+        }
       };
     }
   }
@@ -126,7 +132,10 @@ function offlineHost() {
     audioWorklet: { addModule: () => Promise.resolve() },
     suspend,
     resume: () => Promise.resolve(),
-    startRendering: () => new Promise<AudioBuffer>(() => {}),
+    startRendering: () =>
+      renderedFrames === undefined
+        ? new Promise<AudioBuffer>(() => {})
+        : Promise.resolve(host.context.createBuffer(2, renderedFrames, RENDER_SAMPLE_RATE)),
   });
   vi.stubGlobal(
     "OfflineAudioContext",
@@ -159,5 +168,33 @@ describe("a render whose input throws before it starts", () => {
     ).rejects.toThrow(/unknown command: no.such.command/u);
     expect(disposed()).toBe(1);
     expect(suspend).not.toHaveBeenCalled();
+  });
+});
+
+describe("a render's own history", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("records no checkpoints, and refuses an undo on the log rather than ignoring it", async () => {
+    const frames = RENDER_QUANTUM;
+    offlineHost(frames);
+    const record = vi.spyOn(SessionHistory.prototype, "record");
+    const result = await renderOffline({
+      secs: frames / RENDER_SAMPLE_RATE,
+      envelopes: [
+        { t: "source.add", source: "a", name: "A" },
+        { t: "source.rename", source: "a", name: "B" },
+        { t: "history.undo" },
+        { t: "history.redo" },
+      ],
+    });
+    expect(record).not.toHaveBeenCalled();
+    expect(result.events.map((event) => event.t)).not.toContain("history.undone");
+    expect(result.events.filter((event) => event.t === "error")).toEqual([
+      expect.objectContaining({ detail: "history.undo: this instrument records no history" }),
+      expect.objectContaining({ detail: "history.redo: this instrument records no history" }),
+    ]);
   });
 });

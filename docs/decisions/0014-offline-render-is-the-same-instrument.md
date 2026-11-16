@@ -28,7 +28,9 @@ probes asked for, a fingerprint (`src/lib/fingerprint.ts`) and, if asked, the WA
   `stats().decoding` is zero, so a command after a blob load finds the source loaded.
 - **A render gets bytes, never storage.** `blobs` seeds an in-memory repository that is discarded
   with the render. It doesn't autosave (`autosave: false`), so no save lands in the stream, and
-  nothing it does reaches the live session's database. `snapshot()` on the instrument is the live
+  nothing it does reaches the live session's database. It records no undo history
+  (`history: false`, 0010): nothing can ask a render to undo, so an undo or a redo in its
+  envelopes is an `error` event. `snapshot()` on the instrument is the live
   session and exactly the bytes it names, which is what an export hands over.
 - **The result is shaped after the graph.** `fromSecs` drops a head and the fades are applied to
   the rendered samples before anything measures or encodes them, so the fingerprint is the file's.
@@ -60,3 +62,8 @@ renders as it is, so one file is a drive, a render and a test. A clone's new eff
 render with no change here. A `source.stopped` is stamped when the main thread hears it, not at
 the audio thread's own time, so offline its `at` lands wherever the report crossed; a smoke
 asserts a stop's reason, never its time.
+
+## Amendments
+
+- 2026-11-15: a render records no undo history. The owner's call: its instrument had taken a
+  whole-session checkpoint per command that nothing ever read.

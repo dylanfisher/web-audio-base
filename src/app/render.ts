@@ -258,6 +258,8 @@ export async function renderOffline(spec: RenderSpec): Promise<RenderResult> {
     {
       repository: spec.blobs === undefined ? null : renderStorage(spec.blobs),
       autosave: false,
+      // Nothing can ask a render to undo, so a checkpoint per edit would be built for no reader.
+      history: false,
     },
   );
   const engine = built;

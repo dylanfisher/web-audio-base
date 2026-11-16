@@ -48,3 +48,10 @@ any UI screens: the base is headless, with the frontend stack installed and no c
 
 Fixes can move between mulch and its clones, since they share a stack. Packages installed ahead
 of their first import are listed in `knip.jsonc` until something imports them.
+
+## Amendments
+
+- 2026-11-15: `components.json` aliases shadcn's hooks to `@/ui/components/hooks`, inside the
+  `ui/components` tier. They had pointed at `@/ui/hooks`, which a generated component may not
+  import, so the first `shadcn add` that brought a hook would have failed `scripts/arch`. The
+  owner decided they are generic generated primitives, so they live with the components.

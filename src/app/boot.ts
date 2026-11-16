@@ -12,6 +12,7 @@ import { openIndexedDbRepository } from "@/state/repository";
 import { contextClock } from "./clock";
 import { createAudioEngine } from "./engine";
 import { createInstrument, type Instrument } from "./facade";
+import { intervalTicker, PUMP_MS } from "./queue";
 
 /**
  * Both at once, failing the moment either does. The other is still running then with nothing
@@ -46,6 +47,7 @@ export async function bootInstrument(
   return createInstrument(
     contextClock(ctx),
     (store, emit) => createAudioEngine(ctx, store, emit, () => ctx.resume()),
-    { repository },
+    // Pumped on an interval only while an envelope waits; an idle instrument runs no timer.
+    { repository, ticker: intervalTicker(PUMP_MS) },
   );
 }

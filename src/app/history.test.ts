@@ -469,3 +469,22 @@ describe("a restore and the transport", () => {
     expect(instrument.probe().sources.a?.playing).toBe(false);
   });
 });
+
+describe("an instrument built without history", () => {
+  it("still runs a group whole, keeps no entry for it, and refuses an undo on the log", async () => {
+    const instrument = createInstrument(manualClock(), undefined, { ...still, history: false });
+    instrument.send({ t: "source.add", source: "a", name: "A" });
+    instrument.send({
+      t: "history.group",
+      commands: [gain(0.75), { t: "source.mute", source: "a", muted: true }],
+    });
+    await turns();
+    expect(instrument.probe().sources.a).toMatchObject({ muted: true });
+    expect(instrument.history.getState()).toEqual({ canUndo: false, canRedo: false });
+
+    instrument.send({ t: "history.undo" });
+    await turns();
+    expect(gainOf(instrument)).toBe(0.75);
+    expect(errors(instrument)).toEqual(["history.undo: this instrument records no history"]);
+  });
+});

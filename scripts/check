@@ -58,13 +58,19 @@ run links bash -c '
   bad=""
   for f in $files; do
     [ -e "$f" ] || continue
-    for link in $(grep -oE "\]\([^)]+\)" "$f" | sed "s/^](//; s/)$//"); do
+    # One link per line, read whole: a $(…) list would split a target at a space and glob a `*`.
+    # A link title (`(target "title")`) is not part of the target, and nor are the `<…>` that
+    # CommonMark wraps a target holding a space in.
+    while IFS= read -r link; do
       case "$link" in http*|mailto:*|\#*) continue ;; esac
-      target="${link%%#*}"
+      target="${link%% \"*}"
+      target="${target#<}"
+      target="${target%>}"
+      target="${target%%#*}"
       [ -z "$target" ] && continue
       [ -e "$(dirname "$f")/$target" ] || bad="$bad
     $f → $link"
-    done
+    done < <(grep -oE "\]\([^)]+\)" "$f" | sed "s/^](//; s/)$//")
   done
   if [ -n "$bad" ]; then echo "markdown links point at nothing:$bad" >&2; exit 1; fi
   echo "all relative links resolve"

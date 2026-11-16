@@ -5,16 +5,68 @@ set -euo pipefail
 
 [ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || exit 0
 
+# Whether this commit replaces HEAD rather than following it. Git tells a pre-commit hook nothing
+# about an amend: no argument, no variable. But git runs the hook as its own direct child, so the
+# parent process is the `git commit` being run, with its arguments. An alias reaches here
+# re-executed as `git commit` with the alias expanded, so `--amend` is still among them. Git also
+# takes an unambiguous prefix of a long option, so `--am`, `--ame` and `--amen` count. Linux gives
+# the arguments exactly, NUL-separated; elsewhere ps joins them with spaces, so there a `-m`
+# message holding the bare word `--amend` would read as an amend too.
+amending() {
+  local args
+  if [ -r "/proc/$PPID/cmdline" ]; then
+    args=$(tr '\0' '\n' <"/proc/$PPID/cmdline")
+  else
+    args=$(ps -ww -o args= -p "$PPID" | tr ' ' '\n')
+  fi
+  grep -qxE -e '--am(e(nd?)?)?' <<<"$args"
+}
+
 version_of() { sed -n 's/^  "version": "\(.*\)",$/\1/p'; }
+
+# An amend is measured against the parent of the commit it replaces: the bump that commit already
+# carries was made against it. With no such parent there is nothing to have bumped from.
+base=HEAD
+if amending; then base=HEAD^; fi
 staged=$(git show :package.json 2>/dev/null | version_of)
-before=$(git show HEAD:package.json 2>/dev/null | version_of || true)
+before=$(git show "$base:package.json" 2>/dev/null | version_of || true)
 
 if [ -z "$staged" ]; then
   printf '\033[31m✗ package.json has no "version" line staged.\033[0m\n' >&2
   exit 1
 fi
-if [ "$staged" = "$before" ]; then
-  printf '\033[31m✗ the version is still %s. Bump it in this commit:\033[0m\n' "$before" >&2
+[ -n "$before" ] || exit 0
+
+SEMVER='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
+for version in "$staged" "$before"; do
+  if ! [[ "$version" =~ $SEMVER ]]; then
+    printf '\033[31m✗ the version %s is not MAJOR.MINOR.PATCH, which is all this hook compares.\033[0m\n' "$version" >&2
+    exit 1
+  fi
+done
+
+# 0 when $1 is a later version than $2, compared field by field as numbers.
+later() {
+  local a b i
+  [[ "$1" =~ $SEMVER ]]
+  a=("${BASH_REMATCH[@]:1}")
+  [[ "$2" =~ $SEMVER ]]
+  b=("${BASH_REMATCH[@]:1}")
+  for i in 0 1 2; do
+    if ((10#${a[i]} != 10#${b[i]})); then
+      ((10#${a[i]} > 10#${b[i]}))
+      return
+    fi
+  done
+  return 1
+}
+
+if ! later "$staged" "$before"; then
+  if [ "$staged" = "$before" ]; then
+    printf '\033[31m✗ the version is still %s. Bump it in this commit:\033[0m\n' "$before" >&2
+  else
+    printf '\033[31m✗ the version went from %s to %s, which is not a bump. Bump it in this commit:\033[0m\n' "$before" "$staged" >&2
+  fi
   printf '  pnpm version <major|minor|patch> --no-git-tag-version --no-git-checks && git add package.json\n' >&2
   printf '  The commit type decides the level: docs/writing.md#versioning.\n' >&2
   exit 1
