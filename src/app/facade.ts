@@ -138,6 +138,11 @@ export type InstrumentOptions = {
   repository?: SessionRepository | null;
   /** Whether a store write schedules a save; true unless the storage is thrown away (0011). */
   autosave?: boolean;
+  /**
+   * Whether durable edits are checkpointed for undo; true unless nothing can ever ask for one, as
+   * on a render's own instrument (0014). Without it an undo or a redo is refused on the log.
+   */
+  history?: boolean;
 };
 
 /**
@@ -167,6 +172,7 @@ export function createInstrument(
    */
   let runFrom = 0;
   const history = new SessionHistory(sessionSnapshot(store.getState()), options.wall);
+  const recording = options.history ?? true;
   const take = (): Session => sessionSnapshot(store.getState());
   /**
    * Bumped by every durable edit and every restore: a restore that awaited the graph and finds it
@@ -255,6 +261,10 @@ export function createInstrument(
   };
 
   const step = async (way: "undo" | "redo"): Promise<void> => {
+    if (!recording) {
+      bus.emit({ t: "error", detail: `history.${way}: this instrument records no history` });
+      return;
+    }
     const target = way === "undo" ? history.undoTarget() : history.redoTarget();
     if (target === null) {
       bus.emit({ t: "error", detail: `history.${way}: ${way} history is empty` });
@@ -323,7 +333,7 @@ export function createInstrument(
     }
     persistence.holdAutosave(false);
     // A group about one value opens the gesture the rest of that drag's plain sets then join.
-    history.record(take, groupGesture(commands));
+    if (recording) history.record(take, groupGesture(commands));
     for (const { body, at } of held) bus.emit(body, at);
   };
 
@@ -363,6 +373,8 @@ export function createInstrument(
     // An import re-roots history rather than entering it.
     if (!isDurableEdit(cmd) || cmd.t === "session.import") return execute(cmd, runtime);
     intent++;
+    // Still an edit and still a newer intent, with nothing to checkpoint it into.
+    if (!recording) return execute(cmd, runtime);
     const gesture = gestureOf(cmd);
     // Before the write, because a held checkpoint reads the store when it is spent: a command
     // under another key settles the drag first, and a move of the same drag settles nothing.

@@ -50,6 +50,11 @@ its checkpoints name stay reachable against storage GC (`blobIds`).
   whose sound the target leaves unchanged (`src/app/restorePositions.ts`): it seeks the new voice
   to the old playhead and plays it. A source whose sound changes, or that was paused, comes back
   stopped.
+- **An instrument may record none.** `history: false` in `InstrumentOptions` takes no checkpoint
+  for any edit or group. `history.undo` and `history.redo` are refused with an `error` event rather
+  than ignored. A `history.group` and the commands that expand into one still run whole and roll
+  back whole, because that is what the commands mean, not only how they are undone. A render's
+  own instrument is built this way (0014).
 
 ## Alternatives considered
 
@@ -72,3 +77,5 @@ names it.
 
 - 2026-11-15: step 4b wired the ledger into the facade. Groups, the newer-intent rule and the
   carried playheads above were added then.
+- 2026-11-15: an instrument can be built with no history. The owner decided offline renders record
+  none: each command there cost a full-session stringify that nothing read.
