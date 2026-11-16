@@ -36,7 +36,7 @@ import type { Command, Envelope, GroupedEditCommand, SessionArchiveHandle } from
 import type { Event, EventBody } from "./events";
 import { execute } from "./execute";
 import { gestureOf, groupGesture, SessionHistory, type HistoryState } from "./history";
-import { CommandQueue } from "./queue";
+import { CommandQueue, type Ticker } from "./queue";
 import { createPersistence } from "./persistence";
 import { restoredSessionState } from "./restore";
 import { playingPositions } from "./restorePositions";
@@ -107,7 +107,10 @@ export type Instrument = {
   on(listener: (event: Event) => void): () => void;
   /** The ring's view of recent events, oldest first. */
   ring(): Event[];
-  /** Deliver scheduled envelopes that have come due. The host decides how often. */
+  /**
+   * Deliver scheduled envelopes that have come due. An instrument built with a `ticker` calls it
+   * itself while anything waits; any other host decides how often.
+   */
   pump(): void;
   /**
    * The per-frame read, the third channel beside probe() and the log: a source's playhead, meter
@@ -143,6 +146,11 @@ export type InstrumentOptions = {
    * on a render's own instrument (0014). Without it an undo or a redo is refused on the log.
    */
   history?: boolean;
+  /**
+   * What pumps scheduled envelopes while any wait, started when one is queued and stopped when
+   * the queue drains. Without one the host calls `pump()` itself, as a render does.
+   */
+  ticker?: Ticker;
 };
 
 /**
@@ -417,22 +425,26 @@ export function createInstrument(
   // send one command object twice; and not a flag, which a re-entrant send() would clear.
   let syncTicket: unknown = null;
 
-  const queue = new CommandQueue(clock, (cmd, dueAt, ticket) => {
-    const late = clock.now() - dueAt;
-    if (late > XRUN_LATE_SECS) {
-      bus.emit({ t: "xrun", detail: `${cmd.t} delivered ${(late * 1000).toFixed(1)}ms late` });
-    }
-    try {
-      const completion = run(cmd);
-      // Work that outlives the call has no caller to throw to by the time it fails.
-      completion?.catch((error: unknown) => {
+  const queue = new CommandQueue(
+    clock,
+    (cmd, dueAt, ticket) => {
+      const late = clock.now() - dueAt;
+      if (late > XRUN_LATE_SECS) {
+        bus.emit({ t: "xrun", detail: `${cmd.t} delivered ${(late * 1000).toFixed(1)}ms late` });
+      }
+      try {
+        const completion = run(cmd);
+        // Work that outlives the call has no caller to throw to by the time it fails.
+        completion?.catch((error: unknown) => {
+          bus.emit({ t: "error", detail: `${cmd.t}: ${String(error)}` });
+        });
+      } catch (error) {
+        if (ticket === syncTicket) throw error;
         bus.emit({ t: "error", detail: `${cmd.t}: ${String(error)}` });
-      });
-    } catch (error) {
-      if (ticket === syncTicket) throw error;
-      bus.emit({ t: "error", detail: `${cmd.t}: ${String(error)}` });
-    }
-  });
+      }
+    },
+    options.ticker ?? null,
+  );
 
   // Without storage there is nothing to wait on, so nothing is gated and every send stays
   // synchronous.

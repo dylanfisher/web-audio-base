@@ -10,8 +10,34 @@ import type { Command, Envelope } from "./commands";
 
 type Pending = { at: number; dueAt: number; order: number; cmd: Command; ticket: unknown };
 
+/** Starts calling `tick` on its own cadence, and answers the call that stops it. */
+export type Ticker = (tick: () => void) => () => void;
+
+/**
+ * How often the live queue is pumped while an envelope waits, in milliseconds. Well inside the
+ * transport's lookahead: this decides when a command is delivered, never when a sound starts.
+ */
+export const PUMP_MS = 10;
+
+/** A ticker on the wall clock's interval: the live host's. */
+export const intervalTicker =
+  (ms: number): Ticker =>
+  (tick) => {
+    const id = setInterval(tick, ms);
+    return () => {
+      clearInterval(id);
+    };
+  };
+
 export class CommandQueue {
   #clock: Clock;
+  /**
+   * What pumps this queue while anything waits, or null when its host pumps by hand, as a render
+   * does from each suspend. It runs only while an envelope is pending, so an idle instrument does
+   * no work at all.
+   */
+  #ticker: Ticker | null;
+  #stopTicking: (() => void) | null = null;
   /**
    * `dueAt` is when the envelope could first have run: its `at`, or the moment it was enqueued if
    * that had already passed. An `at` that was history at enqueue is a place in the order, not a
@@ -23,9 +49,14 @@ export class CommandQueue {
   #order = 0;
   #draining = false;
 
-  constructor(clock: Clock, run: (cmd: Command, dueAt: number, ticket: unknown) => void) {
+  constructor(
+    clock: Clock,
+    run: (cmd: Command, dueAt: number, ticket: unknown) => void,
+    ticker: Ticker | null = null,
+  ) {
     this.#clock = clock;
     this.#run = run;
+    this.#ticker = ticker;
   }
 
   /**
@@ -77,6 +108,26 @@ export class CommandQueue {
       }
     } finally {
       this.#draining = false;
+      this.#tickWhilePending();
+    }
+  }
+
+  /**
+   * Start the ticker when something is left waiting and stop it once nothing is. Asked at the end
+   * of the outermost drain, which every enqueue ends in, so an envelope enqueued from inside a
+   * command is counted too. A pending envelope is pumped on every tick from the moment it is
+   * queued, so it is delivered no later than an always-running ticker would deliver it.
+   */
+  #tickWhilePending(): void {
+    if (this.#ticker === null) return;
+    const waiting = this.#pending.length > 0;
+    if (waiting && this.#stopTicking === null) {
+      this.#stopTicking = this.#ticker(() => {
+        this.pump();
+      });
+    } else if (!waiting && this.#stopTicking !== null) {
+      this.#stopTicking();
+      this.#stopTicking = null;
     }
   }
 }

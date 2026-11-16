@@ -38,20 +38,11 @@ declare global {
   }
 }
 
-/**
- * How often scheduled envelopes are handed over, in milliseconds. Well inside the transport's
- * lookahead: this decides when a command is delivered, never when a sound starts.
- */
-const PUMP_MS = 10;
-
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing from index.html");
 
 async function boot(mount: HTMLElement): Promise<void> {
   const instrument = await bootInstrument(createLiveContext());
-  setInterval(() => {
-    instrument.pump();
-  }, PUMP_MS);
   // Gated at runtime, not compile time: drive loads the preview build, where DEV-only code is
   // stripped, so the hook is inert in production rather than absent from it.
   // The flag's name is the harness's, set from outside the page, so its underscores are fixed.

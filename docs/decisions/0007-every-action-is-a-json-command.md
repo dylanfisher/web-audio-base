@@ -21,6 +21,13 @@ a test, a macro and a repro.
   and absent means now. One queue (`src/app/queue.ts`) drains envelopes in `at` order, enqueue
   order within a tie, and refuses a non-finite `at` at the door. A command that throws costs
   itself, not the envelopes behind it.
+- **The live queue pumps itself while anything waits.** The live instrument is built with a
+  ticker (`intervalTicker(PUMP_MS)`, 10 ms): the queue starts it when an envelope is left
+  pending and stops it when the queue drains, so an idle instrument runs no timer. A pending
+  envelope is pumped every tick from the moment it is queued, so it is delivered within one tick of
+  its `at`, as when the interval ran forever. A wall-clock timer armed for the next due time was
+  rejected: `at` is on the audio clock, which stands still while the context is suspended. A
+  render passes no ticker and pumps from each suspend (0014).
 - **Every change is an event** on one bus (`src/app/bus.ts`), stamped there and nowhere else
   with a gapless `seq`, the clock's `at` (or the audio thread's own time for a fact it reported)
   and `wall`. A subscriber that throws costs the others nothing and becomes an `error` event.
@@ -57,3 +64,6 @@ refuses one left unclassed.
 ## Amendments
 
 - 2026-11-15: step 4c wired the blob reader into `source.load` (0011).
+- 2026-11-15: the live pump runs only while an envelope waits. It had been a 10 ms interval in
+  `src/main.tsx` that ran forever. The owner decided it should do no work while nothing is
+  pending, with no later delivery than before.

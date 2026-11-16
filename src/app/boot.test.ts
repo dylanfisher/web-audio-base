@@ -4,6 +4,7 @@ import { hostContext } from "@/audio/sourceDouble";
 import { fakeIndexedDb } from "@/state/fakeIndexedDb";
 
 import { bootInstrument } from "./boot";
+import { PUMP_MS } from "./queue";
 
 const ignore = (): void => {};
 
@@ -71,5 +72,31 @@ describe("booting the live instrument", () => {
     const boot = bootInstrument(ctx, fakeIndexedDb());
     refuse(new Error("worklet 404"));
     await expect(boot).rejects.toThrow(/worklet 404/u);
+  });
+});
+
+describe("the live instrument's pump", () => {
+  it("delivers a scheduled envelope on its own, and runs no timer while nothing waits", async () => {
+    const { ctx, open } = heldHost();
+    const clock = Object.assign(ctx, { currentTime: 0 });
+    open();
+    const instrument = await bootInstrument(ctx, fakeIndexedDb());
+    await instrument.ready;
+    vi.useFakeTimers();
+    try {
+      expect(vi.getTimerCount()).toBe(0);
+      // A rewind rather than an edit: an edit would leave the autosave's timer behind it.
+      instrument.send({ at: 1, cmd: { t: "session.rewind" } });
+      expect(vi.getTimerCount()).toBe(1);
+
+      clock.currentTime = 1;
+      expect(instrument.probe().at).toBe(1);
+      vi.advanceTimersByTime(PUMP_MS);
+      // Delivered: the performance is measured from the moment it ran.
+      expect(instrument.probe().at).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
